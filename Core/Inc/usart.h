@@ -52,11 +52,19 @@ typedef struct
     char command[20];
     uint8_t channel;
     uint8_t state;
+    uint8_t level;
+    float on_threshold;
+    float off_threshold;
+    uint8_t enabled;
+    char source_uid[24];
+    char source_field[32];
+    char schedule[8][20];
+    uint8_t schedule_count;
     uint8_t valid;
 } MQTT_Command_t;
 
 extern MQTT_Command_t mqtt_command;
-void MQTT_ParseCommand(char *json);
+void MQTT_ParseCommand(const char *json);
 uint8_t * Get_uart_buff(uint8_t * out, uint16_t size);
 int _wait_usart( uint32_t timeout);
 uint8_t subrecv_flag_function(void);

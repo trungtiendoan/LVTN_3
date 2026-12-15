@@ -75,6 +75,7 @@ void SystemClock_Config(void);
 typedef struct{
 	uint32_t uid[3];
 	char topic[80];
+	char ack_topic[80];
 	char uid_str[25];
 }uid_stm32;
 uid_stm32 uid_pack = {0};
@@ -197,6 +198,7 @@ void STM32_ReadUID(void)
             (unsigned long)uid_pack.uid[1],
             (unsigned long)uid_pack.uid[2]);
     sprintf(uid_pack.topic, "demo_f401_7392/%s/home/sensor", uid_pack.uid_str);
+    sprintf(uid_pack.ack_topic, "demo_f401_7392/home/ack");
 }
 ESP_status temper_event_pub(float temper_data)
 {
@@ -422,24 +424,15 @@ Schedule_SetNextAlarm();
     	Get_uart_subbuff(data, 256);
     	relay_control(data);
     	Schedule_control(data);
-    	MQTT_ParseCommand(data);
+    	MQTT_ParseCommand((const char *)data);
 
     	if (mqtt_command.valid)
     	{
-    	    if (mqtt_command.cid == uid_pack.uid)
-    	    {
-    	        if (strcmp(mqtt_command.command, "set_relay") == 0)
-    	        {
-    	            if (mqtt_command.channel == 4)
-    	            {
-    	            	int i = 1;
-//    	                HAL_GPIO_WritePin(RELAY_GPIO_Port,
-//    	                                  RELAY_Pin,
-//    	                                  mqtt_command.state ?
-//    	                                  GPIO_PIN_SET : GPIO_PIN_RESET);
-    	            }
-    	        }
-    	    }
+    		char ack_payload[64] = {0};
+    		snprintf(ack_payload, sizeof(ack_payload),
+    				"{\"cid\":%lu,\"status\":\"success\"}",
+    				(unsigned long)mqtt_command.cid);
+    		MQTT_Pub(uid_pack.ack_topic, ack_payload);
     	}
     	if(schedule_manager.schedule_flag)
         {

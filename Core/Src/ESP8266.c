@@ -195,15 +195,34 @@ ESP_status MQTT_Sub(char * subcribe)
 	}
 	return res;
 }
+static void mqtt_escape_payload(const char *in, char *out, size_t out_size)
+{
+	size_t j = 0;
+
+	if (in == NULL || out == NULL || out_size == 0)
+		return;
+
+	for (size_t i = 0; in[i] != '\0' && j + 2 < out_size; i++)
+	{
+		if (in[i] == '"' || in[i] == '\\')
+			out[j++] = '\\';
+		out[j++] = in[i];
+	}
+	out[j] = '\0';
+}
+
 ESP_status MQTT_Pub(char * publish_topic, char* publish_string)
 
 {
 	ESP_status res;
 	_log("Dang tien hanh publish");
-	char MQTT_PUB[512] = {0};
+	static char MQTT_PUB[1024];
+	static char escaped[768];
 	char Print_buffer[512] = {0};
 	char log[512];
-	snprintf(MQTT_PUB,sizeof(MQTT_PUB),"AT+MQTTPUB=0,\"%s\",\"%s\",0,0\r\n",publish_topic,publish_string);
+	memset(MQTT_PUB, 0, sizeof(MQTT_PUB));
+	mqtt_escape_payload(publish_string, escaped, sizeof(escaped));
+	snprintf(MQTT_PUB,sizeof(MQTT_PUB),"AT+MQTTPUB=0,\"%s\",\"%s\",0,0\r\n",publish_topic,escaped);
 	memset(log,0,512);
 	res =ESP8266_SendCommand(MQTT_PUB, "OK", log, 512, 10000);
 	_log(log);
