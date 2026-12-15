@@ -44,10 +44,29 @@ void MX_USART1_UART_Init(void);
 void MX_USART2_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
+
+typedef struct
+{
+    char command_id[40];
+    uint32_t cid;
+    char command[20];
+    uint8_t channel;
+    uint8_t state;
+    uint8_t valid;
+} MQTT_Command_t;
+
+extern MQTT_Command_t mqtt_command;
+void MQTT_ParseCommand(char *json);
 uint8_t * Get_uart_buff(uint8_t * out, uint16_t size);
 int _wait_usart( uint32_t timeout);
 uint8_t subrecv_flag_function(void);
 uint8_t * Get_uart_subbuff(uint8_t * out, uint16_t size);
+void packet_temper(float* data_raw, uint8_t * data_large, uint8_t* size);
+void packet_humidity(float* data_raw, uint8_t * data_large, uint8_t* size);
+void packet_lux(float* data_raw, uint8_t * data_large, uint8_t* size);
+uint8_t endcode(char *payload, uint32_t size, char *data,  uint32_t length);
+void decode_large(uint8_t *payload, uint8_t *payload_out, float* a, float *b, float *c,uint8_t *packed_length);
+
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus

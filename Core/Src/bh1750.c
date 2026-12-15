@@ -23,6 +23,84 @@ HAL_StatusTypeDef status;
 //
 //	Initialization.
 //
+light_manager_t light_infor = {
+		.previous_lux = 0.0f,
+		.light_initialized = 0,
+		.light_state = LIGHT_STATE_UNKNOWN,
+		.last_send = 0
+};
+Light_Event_t BH1750_ProcessLightEvent(float lux)
+{
+    Light_Event_t event = LIGHT_EVENT_NONE;
+
+    if(lux < 0.0f)
+        return LIGHT_EVENT_NONE;
+
+    // Lần đọc đầu tiên: chỉ khởi tạo trạng thái
+    if(!light_infor.light_initialized)
+    {
+        light_infor.previous_lux = lux;
+        light_infor.light_initialized = 1;
+
+        if(lux <= LIGHT_DARK_THRESHOLD)
+            light_infor.light_state = LIGHT_STATE_DARK;
+
+        else if(lux >= LIGHT_BRIGHT_THRESHOLD)
+        	light_infor.light_state = LIGHT_STATE_BRIGHT;
+
+        return LIGHT_EVENT_NONE;
+    }
+    // 1. Phát hiện chuyển trạng thái tối/sáng
+    if(light_infor.light_state == LIGHT_STATE_DARK)
+    {
+        if(lux >= LIGHT_BRIGHT_THRESHOLD)
+        {
+        	light_infor.light_state = LIGHT_STATE_BRIGHT;
+            event = LIGHT_EVENT_BRIGHT;
+        }
+    }
+    else if(light_infor.light_state == LIGHT_STATE_BRIGHT)
+    {
+        if(lux <= LIGHT_DARK_THRESHOLD)
+        {
+        	light_infor.light_state = LIGHT_STATE_DARK;
+            event = LIGHT_EVENT_DARK;
+        }
+    }
+    else
+    {
+        if(lux <= LIGHT_DARK_THRESHOLD)
+        	light_infor.light_state = LIGHT_STATE_DARK;
+
+        else if(lux >= LIGHT_BRIGHT_THRESHOLD)
+        	light_infor.light_state = LIGHT_STATE_BRIGHT;
+    }
+    // 2. Nếu không chuyển trạng thái,
+    // kiểm tra thay đổi ánh sáng đột ngột
+    if(event == LIGHT_EVENT_NONE)
+    {
+        float delta = lux - light_infor.previous_lux;
+
+        if(delta < 0.0f)
+            delta = -delta;
+
+        float threshold = light_infor.previous_lux * LIGHT_CHANGE_RATIO;
+
+        if(threshold < LIGHT_CHANGE_MIN)
+            threshold = LIGHT_CHANGE_MIN;
+
+        if(delta >= threshold)
+            event = LIGHT_EVENT_CHANGE;
+    }
+
+    light_infor.previous_lux = lux;
+
+    return event;
+}
+float get_previous_flux(void)
+{
+	return light_infor.previous_lux;
+}
 BH1750_STATUS BH1750_Init(I2C_HandleTypeDef *hi2c)
 {
 	bh1750_i2c = hi2c;
@@ -127,7 +205,7 @@ BH1750_STATUS BH1750_ReadLight(float *Result)
 {
 	float result;
 	uint8_t tmp[2];
-//	status = HAL_I2C_Master_Receive(bh1750_i2c, BH1750_ADDRESS, tmp, 2, 10);
+	status = HAL_I2C_Master_Receive(bh1750_i2c, BH1750_ADDRESS, tmp, 2, 10);
 	if(HAL_OK == HAL_I2C_Master_Receive(bh1750_i2c, BH1750_ADDRESS, tmp, 2, 150))
 	{
 		result = (tmp[0] << 8) | (tmp[1]);

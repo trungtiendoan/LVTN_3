@@ -1,0 +1,46 @@
+mã số khi gửi từ mqtt "124 011 021 032 041 058 0627 071 087f"
+
+muốn gửi lịch số nhận dạng là 124
+thêm lịch, xóa hoặc cập nhật là mã số 01&d với %d là 1 thêm lịch
+												  2 xóa 1 lịch
+												  3 cập nhật
+												  4 xóa toàn bộ lịch
+cho phép chọn lịch là mã số 02%d với %d là 0-255 (khi nhập thêm lịch mới, 
+												  mcu sẽ cấp phát id cho lịch)
+điều khiển thiết bị là mã số 03%d với %d là 1 đèn
+											2 quạt												
+bật hoặc tắt thiết bị là mã số 04%d với %d là 1 on
+											  0 off			
+chọn giờ là mã số 05%d với %d là 0-23											  
+chọn phút là mã số 06%d với %d là 0-59
+cho phép vô hiệu hóa lịch là mã số 07%d với %d là 1 là xem xét lịch này	
+												  0 bỏ qua lịch
+cho phép chọn ngày hoạt động trong tuần	là mã số 08%02X với %02X là số hex với 										  																												  
+										vị trí bit 0 là thứ 2, bit 6 là chủ nhật		
+
+mã số khi gửi bật tắt đèn từ mqtt 
+"101" trong đó 1 là đèn 1, 01 là on, 00 là off
+"201" trong đó 2 là đèn 2, 01 là on, 00 là off
+"301" trong đó 1 là quạt, 01 là on, 00 là off
+
+
+mã số từ mcu gửi giá trị cảm biến lên mqtt
+trong byte đầu tiên mỗi packet của cảm biến bit 0 là 
+				cmt nhưng em đang để nó cố định là 1
+				7bit còn lại là số định dạng cảm biến 1 là nhiệt
+													  2 là độ ẩm
+													  3 ánh sáng lux
+các packet cảm biến sẽ được ghép vào 1 packet lớn với byte đầu tiên là 
+									cmt nhưng em để cố định là 1
+									byte thứ 2 là độ dài của packet
+									từ byte thứ 3 là packet cảm biến(gán thẳng vào)
+khi có sự kiện nhiệt độ mcu sẽ gửi lên server chuỗi
+								 có dạng 1 byte event 1 byte độ dài và 4 byte dữ liệu
+								 event 10 là nhiệt độ đã về ngưỡng an toàn
+								 event 11 là nhiệt độ biến thiên nguy hiểm
+								 event 12 là nhiệt độ							 
+khi có sự kiện ánh sáng mcu sẽ gửi lên server chuỗi có dạng 1 byte event 1 byte độ dài
+								và 4 byte dữ liệu và 4 byte dữ liệu trước đó
+								event 20 là ánh sáng thay đổi quá 50% giá trị trước đó
+								event 21 là ánh sáng 
+								event 22 là ánh sáng 												 

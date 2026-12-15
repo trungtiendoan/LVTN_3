@@ -47,6 +47,60 @@ static uint8_t communication_buffer[6] = {0};
 
 static uint8_t _i2c_address;
 
+temperature_manager_t temp_manager =
+{
+    .previous_temp = 0,
+    .first_sample = 1,
+    .alarm_state = 0,
+    .last_periodic_send = 0,
+    .last_event_send = 0,
+    .even_pending = 0
+};
+temper_status Temperature_CheckEvent(float current_temp)
+{
+    float delta;
+
+    // Lần đọc đầu tiên chỉ lấy giá trị làm mốc
+    if(temp_manager.first_sample)
+    {
+        temp_manager.previous_temp = current_temp;
+        temp_manager.first_sample = 0;
+
+        return temper_none_event;
+    }
+
+    delta = current_temp - temp_manager.previous_temp;
+
+    temp_manager.previous_temp = current_temp;
+
+    // 1. Nhiệt độ vượt ngưỡng cao
+    if(current_temp >= TEMP_HIGH_LIMIT &&
+       temp_manager.alarm_state == 0)
+    {
+        temp_manager.alarm_state = 1;
+        return temper_danger;
+    }
+
+    // 2. Nhiệt độ trở về an toàn
+    if(current_temp <= TEMP_CLEAR_LIMIT &&
+       temp_manager.alarm_state == 1)
+    {
+        temp_manager.alarm_state = 0;
+        return temper_good;
+    }
+
+    // 3. Nhiệt độ thay đổi quá nhanh
+    if(delta >= TEMP_CHANGE_LIMIT ||
+       delta <= -TEMP_CHANGE_LIMIT)
+    {
+        return temper_bad;
+    }
+    return temper_none_event;
+}
+float get_previous_tempera(void)
+{
+	return temp_manager.previous_temp;
+}
 /**
  * convert_ticks_to_celsius() - convert temperature ticks
  * to physical temperature (approximation)

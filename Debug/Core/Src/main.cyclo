@@ -1,0 +1,8 @@
+../Core/Src/main.c:137:6:Schedule_control	5
+../Core/Src/main.c:159:6:relay_control	8
+../Core/Src/main.c:191:6:STM32_ReadUID	1
+../Core/Src/main.c:201:12:temper_event_pub	7
+../Core/Src/main.c:241:12:light_event_pub	7
+../Core/Src/main.c:286:5:main	15
+../Core/Src/main.c:470:6:SystemClock_Config	3
+../Core/Src/main.c:515:6:Error_Handler	1

@@ -14,6 +14,36 @@
 #ifndef BH1750_H_
 #define BH1750_H_
 
+
+
+typedef enum
+{
+    LIGHT_EVENT_NONE = 20,
+    LIGHT_EVENT_DARK,
+    LIGHT_EVENT_BRIGHT,
+    LIGHT_EVENT_CHANGE
+
+} Light_Event_t;
+#define LIGHT_DARK_THRESHOLD       30.0f
+#define LIGHT_BRIGHT_THRESHOLD     80.0f
+
+#define LIGHT_CHANGE_MIN           50.0f
+#define LIGHT_CHANGE_RATIO         0.5f
+typedef enum
+{
+    LIGHT_STATE_UNKNOWN = 0,
+    LIGHT_STATE_DARK,
+    LIGHT_STATE_BRIGHT
+} Light_State_t;
+typedef struct {
+	 float previous_lux;
+	 uint8_t light_initialized ;
+	 Light_State_t light_state;
+	 uint32_t last_send;
+}light_manager_t;
+
+Light_Event_t BH1750_ProcessLightEvent(float lux);
+float get_previous_flux(void);
 #define BH1750_ADDRESS			(0x23<<1)
 
 #define	BH1750_POWER_DOWN		0x00

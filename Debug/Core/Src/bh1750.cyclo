@@ -1,7 +1,9 @@
-../Core/Src/bh1750.c:26:15:BH1750_Init	3
-../Core/Src/bh1750.c:40:15:BH1750_Reset	2
-../Core/Src/bh1750.c:54:15:BH1750_PowerState	2
-../Core/Src/bh1750.c:66:15:BH1750_SetMode	5
-../Core/Src/bh1750.c:81:16:BH1750_SetMtreg	5
-../Core/Src/bh1750.c:114:15:BH1750_TriggerManualConversion	2
-../Core/Src/bh1750.c:126:15:BH1750_ReadLight	5
+../Core/Src/bh1750.c:32:15:BH1750_ProcessLightEvent	15
+../Core/Src/bh1750.c:100:7:get_previous_flux	1
+../Core/Src/bh1750.c:104:15:BH1750_Init	3
+../Core/Src/bh1750.c:118:15:BH1750_Reset	2
+../Core/Src/bh1750.c:132:15:BH1750_PowerState	2
+../Core/Src/bh1750.c:144:15:BH1750_SetMode	5
+../Core/Src/bh1750.c:159:16:BH1750_SetMtreg	5
+../Core/Src/bh1750.c:192:15:BH1750_TriggerManualConversion	2
+../Core/Src/bh1750.c:204:15:BH1750_ReadLight	5

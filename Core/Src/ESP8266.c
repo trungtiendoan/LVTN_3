@@ -6,8 +6,9 @@
  */
 #include "ESP8266.h"
 #include "usart.h"
-
-static ESP_status ESP8266_WaitACK(char* out, uint16_t length, char* ack, uint32_t timeout)
+#include "schedule.h"
+ESP_status ESP8266_WaitACK(char* out,
+		uint16_t length, char* ack, uint32_t timeout)
 {
 	char temp[256] = {0};
 
@@ -34,7 +35,8 @@ static ESP_status ESP8266_WaitACK(char* out, uint16_t length, char* ack, uint32_
 	return ESP_Not_feedback;
 }
 
-static ESP_status  ESP8266_SendCommand(char * data, char* ack, char* out, uint16_t length, uint32_t timeout)
+ESP_status  ESP8266_SendCommand(char * data,
+		char* ack, char* out, uint16_t length, uint32_t timeout)
 {
 
 	HAL_UART_Transmit(&huart1, (uint8_t *)data, strlen(data), 1000);
@@ -50,8 +52,8 @@ ESP_status ESP8266_init(void)
 //	res = ESP8266_SendCommand("AT+RESTORE\r\n", "OK", rxbufflog, sizeof(rxbufflog), 15000);
 //	_log(rxbufflog);
 //	HAL_Delay(5000);
-	memset(rxbufflog, 0 , 256);
-	res = ESP8266_SendCommand("AT\r\n", "OK", rxbufflog, sizeof(rxbufflog), 15000);
+
+	res = ESP8266_SendCommand("AT\r\n", "OK", rxbufflog, 256, 15000);
 	_log(rxbufflog);
 	if(res != ESP_OK)
 	{
@@ -59,13 +61,10 @@ ESP_status ESP8266_init(void)
 		return res;
 	}
 	memset(rxbufflog, 0 , 256);
-
 	res = ESP8266_SendCommand("ATE0\r\n", "OK", rxbufflog, sizeof(rxbufflog), 2000);
-	_wait_usart(1000);
 	_log(rxbufflog);
 	if(res != ESP_OK)
 	{
-		_log("disable echo command fail\r\n");
 		return res;
 	}
 	memset(rxbufflog, 0 , 256);
@@ -73,59 +72,13 @@ ESP_status ESP8266_init(void)
 	_log(rxbufflog);
 	if(res != ESP_OK)
 	{
-		_log("ESP not access GMR\r\n");
 		return res;
 	}
-
-	_log("succesfull init esp8266\r\n");
-	return ESP_OK;
+	return res;
 }
 ESP_status ESP_GetIp(char* ip_buffer, uint32_t bufflen)
 {
 	ESP_status res;
-	/*
-	char* last_ip;
-	res = ESP8266_SendCommand("AT+CIFSR", "OK", 5000);
-
-	if(res != ESP_OK)
-	{
-		_log("commant CIFSR fail\r\n");
-		return res;
-	}
-	char* ip_start;
-	char *search = Get_uart_buff();
-	if(strstr(search,"STAIP,") != NULL)
-	{
-		_log("receive IP\r\n");
-		ip_start = strstr(search,"STAIP,\"");
-		ip_start+=7;
-		char* end = strchr(ip_start,'"');
-		if(end && end - ip_start < bufflen)
-		{
-			last_ip = ip_start;
-		}
-	}
-	if(last_ip)
-	{
-		char* end = strchr(last_ip,'"');
-		strncpy(ip_buffer,last_ip,end - last_ip);
-		ip_buffer[end - last_ip] ='\0';
-		_log("get IP to buffer\r\n");
-		if(strcmp(ip_buffer, "0.0.0.0") == 0)
-		{
-			_log("IP don't ready yet\r\n");
-			HAL_Delay(1000);
-			return ESP_error;
-		}
-		else
-		{
-			char printf_buffer[256] ={0};
-			snprintf(printf_buffer,sizeof(printf_buffer),"got IP:%s\r\n",ip_buffer);
-			_log(printf_buffer);
-			return ESP_OK;
-
-		}
-	}*/
 	return res;
 }
 ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, char*password)
@@ -135,40 +88,47 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	char* port = "1883";
 	ESP_status res;
 	char CWJAP_buffer[128]= {0};
-	res = ESP8266_SendCommand("AT+CWMODE=1\r\n", "OK", NULL, 0, 2000);
-	if(res == ESP_OK)
-		{
-			_log("Da bat WiFi mode Station");
-		}
-	if(res == ESP_error)
-	{
-		_log("Khong the bat CWMODE=1");
-		return res;
-	}
-
 	char Print_buffer[256] = {0};
+	char log[512] = {0};
+	res = ESP8266_SendCommand("AT+CWMODE?\r\n", "OK", log, 512, 2000);
+	if(strstr(log,"+CWMODE:1") != NULL)
+	{
+		_log(log);
+		_log("WiFi mode Station");
+	}
+	else if(strstr(log,"ERROR") != NULL)
+	{
+		_log("TOI DAU HANG, GIUONG CO TRANG");
+	}
+	else if(log,"+CWMODE:" != NULL)
+	{
+		res = ESP8266_SendCommand("AT+CWMODE=1\r\n", "OK", log, 512, 2000);
+		if(res == ESP_OK)
+		{
+			_log(" WiFi mode Station");
+		}
+	}
 	snprintf(Print_buffer,sizeof(Print_buffer),"Dang ket noi voi WiFi ten la: %s",ssid);
-
 	_log(Print_buffer);
 	snprintf(CWJAP_buffer,sizeof(CWJAP_buffer),"AT+CWJAP=\"%s\",\"%s\"\r\n", ssid, password);
-	char log[512] = {0};
-	res =ESP8266_SendCommand(CWJAP_buffer, "OK", log, 512, 10000);
-	_log(log);
-	if(res == ESP_OK)
-	{
-		_log("Ket noi WiFi thanh cong");
-	}
-	if(res == ESP_error)
-	{
-		_log("Khong the ket noi WiFi");
-		return res;
-	}
-	if(res == ESP_Not_feedback)
-	{
-		_log("Trong luc nhan du lieu da that bai bat duoc ack");
-		return res;
-	}
+	memset(log,0,512);
+	res = res = ESP8266_SendCommand("AT+CWSTATE?\r\n", "OK", log, 512, 10000);
 
+	if(strstr(log,"+CWSTATE:2") != NULL)
+	{
+		_log(log);
+		_log("Da ket noi WiFi");
+	}
+	else if(strstr(log,"ERROR") != NULL)
+	{
+		_log("TOI DAU HANG, GIUONG CO TRANG");
+	}
+	else
+	{
+		memset(log,0,512);
+		res = ESP8266_SendCommand(CWJAP_buffer, "OK", log, 512, 10000);
+		_log(log);
+	}
 	memset(Print_buffer,0,sizeof(Print_buffer));
 	snprintf(Print_buffer,sizeof(Print_buffer),"Dang tao client_id la: %s",Client_id);
 	_log(Print_buffer);
@@ -183,29 +143,31 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	}
 	if(res == ESP_error)
 	{
-		_log("Khong the tao client");
-		return res;
+		_log("khong tao duoc client esp ");
 	}
-
 	memset(Print_buffer,0,sizeof(Print_buffer));
 	snprintf(Print_buffer,sizeof(Print_buffer),"Dang ket noi toi host la: %s",host);
 	_log(Print_buffer);
 	char MQTT_CONN[256] = {0};
 	snprintf(MQTT_CONN,sizeof(MQTT_CONN),"AT+MQTTCONN=0,\"%s\",%s,1\r\n",host,port);
 	memset(log,0,512);
-	res = ESP8266_SendCommand(MQTT_CONN, "OK", log, 512, 15000);
+	res = ESP8266_SendCommand("AT+MQTTCONN?\r\n", "OK", log, 512, 15000);
 	_log(log);
-	if(res == ESP_OK)
+	if(strstr(log,"+MQTTCONN:2") != NULL)
 	{
-		_log("Da ket noi thanh cong voi host ");
+		_log(log);
 	}
-	if(res == ESP_error)
+	else if(strstr(log,"ERROR") != NULL)
 	{
-		_log("Khong the tao ket noi toi host");
-		return res;
+		_log("TOI DAU HANG, GIUONG CO TRANG");
 	}
-
-	return ESP_OK;
+	else
+	{
+		memset(log,0,512);
+		res = ESP8266_SendCommand(MQTT_CONN, "OK", log, 512, 15000);
+		_log(log);
+	}
+	return res;
 }
 ESP_status MQTT_Sub(char * subcribe)
 {
@@ -213,21 +175,23 @@ ESP_status MQTT_Sub(char * subcribe)
 	_log("Dang tien hanh subcribe");
 	char MQTT_SUB[256] = {0};
 	char Print_buffer[256] = {0};
-	char log[512];
-	snprintf(MQTT_SUB,sizeof(MQTT_SUB),"AT+MQTTSUB=0,\"%s\",0\r\n",subcribe);
-	res = ESP8266_SendCommand(MQTT_SUB, "OK", log, 512, 1000);
-	_log(log);
-	if(res == ESP_OK)
+	char log[512] = {0};
+	memset(log,0,512);
+	res = ESP8266_SendCommand("AT+MQTTSUB?\r\n", "OK", log, 512, 1000);
+
+	if(strstr(log, subcribe))
 	{
-		snprintf(Print_buffer,sizeof(Print_buffer),"Da subcribe thanh cong voi kenh la: %s",subcribe);
-		_log(Print_buffer);
+		_log(log);
 	}
-	if(res == ESP_error)
+	else if(strstr(log,"ERROR"))
 	{
-		memset(Print_buffer,0,sizeof(Print_buffer));
-		snprintf(Print_buffer,sizeof(Print_buffer),"Khong the subcribe voi kenh la: %s",subcribe);
-		_log(Print_buffer);
-		return res;
+
+	}
+	else
+	{
+		snprintf(MQTT_SUB,sizeof(MQTT_SUB),"AT+MQTTSUB=0,\"%s\",1\r\n",subcribe);
+		res = ESP8266_SendCommand(MQTT_SUB, "OK", log, 512, 1000);
+		_log(log);
 	}
 	return res;
 }
@@ -240,6 +204,7 @@ ESP_status MQTT_Pub(char * publish_topic, char* publish_string)
 	char Print_buffer[512] = {0};
 	char log[512];
 	snprintf(MQTT_PUB,sizeof(MQTT_PUB),"AT+MQTTPUB=0,\"%s\",\"%s\",0,0\r\n",publish_topic,publish_string);
+	memset(log,0,512);
 	res =ESP8266_SendCommand(MQTT_PUB, "OK", log, 512, 10000);
 	_log(log);
 	if(res == ESP_OK)
@@ -255,91 +220,54 @@ ESP_status MQTT_Pub(char * publish_topic, char* publish_string)
 	}
 	return res;
 }
-STATE Subcribe_event_get_data(uint8_t *flag, uint8_t *flag1,uint8_t *flag2)
+
+uint8_t get_schedule_cmt( uint8_t* search ,Schedule_t *schedule)
 {
-	char search[1024] = {0};
-	char chuoi[256];
-	char* ip_start;
-	STATE data;
-	Get_uart_subbuff(search, sizeof(search));
-
-	if(strstr(search,"+MQTTSUBRECV:0,") != NULL)
+	uint8_t *ptr_start;
+	uint8_t ret;
+	int cmt;
+	int id;
+	int device_id;
+	int action;
+	int hour;
+	int minute;
+	int enable;
+	int daymask;
+	if(strstr(search,"schedule") != NULL)
 	{
-		_log("Vi dieu khien da nhan duoc chuoi:");
-		_log(search);
-		if(strstr(search,"\"led0") != NULL)
-		{
+		ptr_start = strchr(search,'!');
 
-			if(strstr(search,"\"on") != NULL)
+		ret = sscanf(ptr_start+1,"124 01%d 02%d 03%d 04%d 05%d 06%d 07%d 08%02X!",
+				   &cmt,
+				    &id,
+				    &device_id,
+				    &action,
+				    &hour,
+				    &minute,
+				    &enable,
+				    &daymask);
+			if(ret != 8)
 			{
-				ip_start = strstr(search,"\"on");
-				ip_start +=5;
-				data = atoi(ip_start);
-				*flag = 1;
-				return data;
+				return 127;
 			}
-			else if(strstr(search,"\"off") != NULL)
-			{
-				ip_start = strstr(search,"\"off");
-				ip_start +=6;
-				data = atoi(ip_start);
-				*flag = 1;
-				return data;
-			}
-		}
-		if(strstr(search,"\"led1") != NULL)
-		{
-			if(strstr(search,"\"on") != NULL)
-			{
-				ip_start = strstr(search,"\"on");
-				ip_start +=5;
-				data = atoi(ip_start);
-				*flag1 = 1;
-				return data;
-			}
-			else if(strstr(search,"\"off") != NULL)
-			{
-				ip_start = strstr(search,"\"off");
-				ip_start +=6;
-				data = atoi(ip_start);
-				*flag1 = 1;
-				return data;
-			}
-		}
-		if(strstr(search,"\"fan") != NULL)
-		{
-			if(strstr(search,"\"on") != NULL)
-			{
-				ip_start = strstr(search,"\"on");
-				ip_start +=5;
-				data = atoi(ip_start);
-				*flag2 = 1;
-				return data;
-			}
-			else if(strstr(search,"\"off") != NULL)
-			{
-				ip_start = strstr(search,"\"off");
-				ip_start +=6;
-				data = atoi(ip_start);
-				*flag2 = 1;
-				return data;
-			}
-		}
-//		char *adress_start = strstr(search,"\"LED_STATE");
-//		adress_start += 16;
-//
-//		char *adress_end = strchr(adress_start,'"');
-//		strncpy(chuoi, adress_start, adress_end-adress_start);
-//		chuoi[adress_end-adress_start] = '\0';
-//		_log(chuoi);
-
-//		if(chuoi == "LIGHT")
-//		{
-//			return LIGHT;
-//		}
-//		else if(chuoi == "OFF")
-//		{
-//			return OFF;
-//		}
+		    if(cmt > 255 ||
+		       id > 255 ||
+		       device_id > 255 ||
+		       action > 255 ||
+		       hour > 23 ||
+		       minute > 59 ||
+		       enable > 1 ||
+		       daymask > 128)
+		    {
+		        return 127;
+		    }
+		    schedule->id = (uint8_t)id;
+		    schedule->device_id = (uint8_t)device_id;
+		    schedule->action = (uint8_t)action;
+		    schedule->hour = (uint8_t)hour;
+		    schedule->minute = (uint8_t)minute;
+		    schedule->enabled = (uint8_t)enable;
+		    schedule->day_mask = (uint8_t)daymask;
+		return cmt;
 	}
 }

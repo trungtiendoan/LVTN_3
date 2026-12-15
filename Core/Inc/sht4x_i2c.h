@@ -42,6 +42,38 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#include "main.h"
+// khai bao cua tinh toan nhiet do truoc khi gui len server
+#define TEMP_HIGH_LIMIT       38.0f
+#define TEMP_CLEAR_LIMIT      33.0f
+
+#define TEMP_CHANGE_LIMIT      2.0f
+
+#define PERIODIC_GETDATA_TIME  120000U
+#define PERIODIC_SEND_TIME     600000U
+#define EVENT_COOLDOWN         240000U
+
+typedef enum {
+	temper_none_event = 10,
+	temper_good,
+	temper_bad,
+	temper_danger
+}temper_status;
+typedef struct
+{
+    float previous_temp;
+    uint8_t first_sample;
+    uint8_t alarm_state;
+
+    uint32_t last_periodic_send;
+    uint32_t last_event_send;
+    temper_status even_pending;
+} temperature_manager_t;
+
+extern temperature_manager_t temp_manager;
+uint8_t Temperature_CheckEvent(float current_temp);
+float get_previous_tempera(void);
+
 
 #include "sensirion_config.h"
 #define SHT40_I2C_ADDR_44 0x44
@@ -50,6 +82,7 @@ extern "C" {
 #define SHT41_I2C_ADDR_45 0x45
 #define SHT45_I2C_ADDR_44 0x44
 #define SHT45_I2C_ADDR_45 0x45
+
 
 typedef enum {
     SHT4X_MEASURE_HIGH_PRECISION_TICKS_CMD_ID = 0xfd,

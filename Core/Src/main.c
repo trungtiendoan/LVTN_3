@@ -18,8 +18,10 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "adc.h"
 #include "dma.h"
 #include "i2c.h"
+#include "rtc.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -34,7 +36,8 @@
 #include "sensirion_i2c_hal.h"
 #include "sht4x_i2c.h"
 #include "bh1750.h"
-#include "CCS811.h"
+#include "schedule.h"
+#include "schedule_storage.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -66,46 +69,214 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-uint32_t adc_acs712;
-uint32_t adc_photo;
-char msg[512];
-float light;
-float v_mq;
-float current;
-uint16_t adc_dma[3] = {0};
+#define STM32_UID_BASE 0x1FFF7A10U
+
+
+typedef struct{
+	uint32_t uid[3];
+	char topic[80];
+	char uid_str[25];
+}uid_stm32;
+uid_stm32 uid_pack = {0};
+typedef struct {
+	char msg[256];
+	char buffer[256];
+}send_string;
+send_string sensor_string = {0};
 char buffer[256];
-STATE state_dev;
-uint8_t flag;
-uint8_t flag1;
-uint8_t flag2;
+typedef struct{
+	uint32_t demgiay1;
+	uint32_t demgiay2;
+	uint8_t first_read ;
 
-int16_t error = NO_ERROR;
+}time_stick;
+time_stick sht45_stick ={
+    .demgiay1 = 0,
+    .demgiay2 = 0,
+    .first_read = 1
+};
+time_stick packed_stick = {
+	    .demgiay1 = 0,
+	    .demgiay2 = 0,
+	    .first_read = 1
+};
+typedef struct{
+	uint8_t error;
+}error_tem;
+error_tem sht45_tem;
+typedef struct{
+	int32_t temperature_milli_degC;
+	int32_t humidity_milli_RH;
+}donvi_mili;
+donvi_mili sht45_donvi = {0};
+typedef struct{
+	uint8_t packet_protocol[256];
+	uint8_t packet_big[256];
+	uint8_t packet_flag;
+}packet;
+packet protocol_sensor = {0};
+uint8_t size = 0;
+uint8_t packet_demo[256];
 
-int32_t temperature_milli_degC = 0;
-int32_t humidity_milli_RH = 0;
+light_manager_t light_manager = {0};
+Light_Event_t light_event;
+temperature_manager_t SHT45_previous = {0};
+RTC_TimeTypeDef sTime = {0};
+RTC_DateTypeDef sDate = {0};
+typedef struct{
+	uint8_t packed_length;
 
-float temperature = 0;
-float humidity = 0;
+	float temperature;
+	float humidity;
+	float BH1750_lux;
+}Sensor_data;
+Sensor_data data1;
+Schedule_t schedule_ss;
+uint8_t count;
 
-float BH1750_lux;
-
-CCS811_Data_t ccs811_data;
-HAL_StatusTypeDef ccs811_status;
-uint16_t tvoc;
-uint16_t eco2;
-void uart_print(uint8_t* message)
+void Schedule_control(uint8_t* data)
 {
-	HAL_UART_Transmit(&huart2, message,strlen(message), 100);
+	switch (get_schedule_cmt(data, &schedule_ss)) {
+		case 1:
+			Schedule_Add(&schedule_ss);
+            Schedule_SetNextAlarm();
+			break;
+		case 2:
+			Schedule_Delete(schedule_ss.id);
+			break;
+		case 3:
+			Schedule_Update(schedule_ss.id, &schedule_ss);
+            Schedule_SetNextAlarm();
+			break;
+		case 4:
+			Schedule_Clear();
+			break;
+		default:
+			break;
+	}
 }
-float ACS_Irms(void) {
-  float sum = 0; const int N = 200;
-  for (int i = 0; i < N; i++) {
-    float v = adc_dma[2] * 3.3f / 4095 * K_DIV;  // điện áp thật tại OUT
-    float a = (v - V_ZERO) / 0.185f;          // 185 mV/A (bản 5A), V_ZERO đo khi không tải
-    sum += a * a; delay_us(500);
-  }
-  return sqrtf(sum / N);
+
+void relay_control(uint8_t* search)
+{
+	if(strstr(search,"+MQTTSUBRECV:0,") != NULL)
+	{
+		_log("Vi dieu khien da nhan duoc chuoi:");
+		_log(search);
+		if(strstr(search,"101") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, 1);
+		}
+		if(strstr(search,"100") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, 0);
+		}
+		if(strstr(search,"201") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13, 1);
+		}
+		if(strstr(search,"200") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13, 0);
+		}
+		if(strstr(search,"301") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 1);
+		}
+		if(strstr(search,"300") != NULL)
+		{
+			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 0);
+		}
+	}
 }
+void STM32_ReadUID(void)
+{
+    uid_pack.uid[0] = *(uint32_t *)(STM32_UID_BASE);
+    uid_pack.uid[1] = *(uint32_t *)(STM32_UID_BASE + 4);
+    uid_pack.uid[2] = *(uint32_t *)(STM32_UID_BASE + 8);
+    sprintf(uid_pack.uid_str, "%08lX%08lX",
+            (unsigned long)uid_pack.uid[1],
+            (unsigned long)uid_pack.uid[2]);
+    sprintf(uid_pack.topic, "demo_f401_7392/%s/home/sensor", uid_pack.uid_str);
+}
+ESP_status temper_event_pub(float temper_data)
+{
+	temp_manager.even_pending = Temperature_CheckEvent(temper_data);
+	if(temp_manager.even_pending != temper_none_event &&
+			HAL_GetTick() - temp_manager.last_event_send >= EVENT_COOLDOWN)
+	{
+        temp_manager.last_event_send = HAL_GetTick();
+		switch (temp_manager.even_pending) {
+			case temper_good:
+
+				SHT45_previous.previous_temp = get_previous_tempera();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+				snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+						"%d04%f04%f",temper_good,
+						data1.temperature,SHT45_previous.previous_temp);
+				return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			case temper_bad:
+
+				SHT45_previous.previous_temp = get_previous_tempera();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+				snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+						"%d04%f04%f",temper_good,
+						data1.temperature,SHT45_previous.previous_temp);
+				return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			case temper_danger:
+
+				SHT45_previous.previous_temp = get_previous_tempera();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+				snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+						"%d04%f04%f",temper_good,
+						data1.temperature,SHT45_previous.previous_temp);
+				return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			default:
+				break;
+		}
+	}
+}
+ESP_status light_event_pub(float  lux_data)
+{
+    light_event = BH1750_ProcessLightEvent(data1.BH1750_lux);
+    if(light_event != LIGHT_EVENT_NONE &&
+    		HAL_GetTick() - light_manager.last_send >= EVENT_COOLDOWN)
+    {
+    	light_manager.last_send = HAL_GetTick();
+	    switch (light_event) {
+			case LIGHT_EVENT_CHANGE:
+
+				light_manager.previous_lux = get_previous_flux();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+	        	snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+	        	"2004%f04%f",data1.BH1750_lux,light_manager.previous_lux);
+	        	return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			case LIGHT_EVENT_DARK:
+
+				light_manager.previous_lux = get_previous_flux();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+	        	snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+	        	"2104%f04%f",data1.BH1750_lux,light_manager.previous_lux);
+	        	return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			case LIGHT_STATE_BRIGHT:
+
+				light_manager.previous_lux = get_previous_flux();
+				memset(sensor_string.msg,0,sizeof(sensor_string.msg));
+	        	snprintf(sensor_string.msg,sizeof(sensor_string.msg),
+	        	"2204%f04%f",data1.BH1750_lux,light_manager.previous_lux);
+	        	return MQTT_Pub(uid_pack.topic,sensor_string.msg);
+				break;
+			default:
+				break;
+		}
+
+    }
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -116,7 +287,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
 
 
   /* USER CODE END 1 */
@@ -145,6 +315,8 @@ int main(void)
   MX_USART2_UART_Init();
   MX_TIM3_Init();
   MX_I2C1_Init();
+  MX_ADC1_Init();
+  MX_RTC_Init();
   /* USER CODE BEGIN 2 */
 
 sht4x_init(SHT45_I2C_ADDR_44);
@@ -154,84 +326,136 @@ sensirion_i2c_hal_sleep_usec(10000);
 BH1750_Init(&hi2c1);
 BH1750_SetMode(CONTINUOUS_HIGH_RES_MODE_2);
 
-ccs811_status = CCS811_Init(&hi2c1);
-//HAL_TIM_Base_Start(&htim3);
-//uint16_t adc_dma[3] = {0};
-//HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_dma, 3);
-//
-//ESP8266_init();
-//ESP8266connect_Wifi(buffer, sizeof(buffer), "Connected", "12345678");
-//MQTT_Sub("demo_f401_7392/home/cmd");
-//uint32_t demgiay = HAL_GetTick();
+HAL_TIM_Base_Start(&htim3);
+HAL_TIM_Base_Start(&htim1);
+HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+
+
+RTC_read_time();
+
+void Servo_SetAngle(uint8_t angle)
+{
+    if (angle > 180)
+    {
+        angle = 180;
+    }
+
+    uint16_t pulse = 1000 + (angle * 1000) / 180;
+
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+}
+STM32_ReadUID();
+ESP8266_init();
+ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
+RTC_Update_From_NTP();
+MQTT_Sub("demo_f401_7392/home/cmd");
+MQTT_Sub("demo_f401_7392/home/schedule");
+Schedule_Init(&schedule_ss);
+Schedule_SetNextAlarm();
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	    HAL_Delay(2000);
 
-	    error = sht4x_measure_high_precision(&temperature_milli_degC, &humidity_milli_RH);
+	  if(sht45_stick.first_read||HAL_GetTick()- sht45_stick.demgiay1 > PERIODIC_GETDATA_TIME)
+	  {
+		  sht45_stick.first_read = 0;
+		  sht45_stick.demgiay1 = HAL_GetTick();
+		    sht45_tem.error = sht4x_measure_high_precision(&sht45_donvi.temperature_milli_degC, &sht45_donvi.humidity_milli_RH);
 
-	    if (error == NO_ERROR)
-	    {
-	        temperature = temperature_milli_degC / 1000.0f;
+		    if (sht45_tem.error == NO_ERROR)
+		    {
+		        data1.temperature = sht45_donvi.temperature_milli_degC / 1000.0f;
 
-	        humidity = humidity_milli_RH / 1000.0f;
+		        data1.humidity = sht45_donvi.humidity_milli_RH / 1000.0f;
 
+		        // Xu ly du lieu tai day
+		    }
+		    else
+		    {
+		    	_log("hello from stm32\r\n");
+		        // Loi giao tiep I2C
+		    }
 
-	        // Xu ly du lieu tai day
-	    }
-	    else
-	    {
-	    	_log("hello from stm32\r\n");
-	        // Loi giao tiep I2C
-	    }
-	    BH1750_ReadLight(&BH1750_lux);
+		    BH1750_ReadLight(&data1.BH1750_lux);
+	  }
+	    // GỬI DỮ LIỆU KHI CÓ SỰ KIỆN
+	  if(HAL_GetTick()-packed_stick.demgiay2 > 4000)
+	  {
+		  packed_stick.demgiay2 = HAL_GetTick();
+		    temper_event_pub(data1.temperature);
+		    light_event_pub(data1.BH1750_lux);
+	  }
 
-        snprintf(msg, sizeof(msg), "Temp: %0.2f\r\nhumi: %0.2f\r\nlight: %0.2f\r\neCO2: %d\r\ntVOC: %d\r\n",temperature,humidity,BH1750_lux,eco2,tvoc);
-        _log(msg);
-//if((uint32_t)(HAL_GetTick()- demgiay) > 10000)
-//{
-//	v_mq =  adc_dma[0] * 3.3f / 4095 * K_DIV;
-//	light = 100.0f - adc_dma[1]*3.3/4095* K_DIV*100.0f/5;
-//	current = ACS_Irms();
-//	demgiay = HAL_GetTick();
-//	MQTT_Pub("demo_f401_7392/home/sensor",msg);
-//
-//}
-//	state_dev = Subcribe_event_get_data(&flag,&flag1,&flag2);
-//	if(state_dev == LED0_ON && flag)
-//	{
-//		HAL_GPIO_WritePin(GPIOB,GPIO_PIN_12 , 1);
-//		flag = 0;
-//
-//	}
-//	else if(state_dev == LED0_OFF && flag)
-//	{
-//		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, 0);
-//		flag = 0;
-//	}
-//	if(state_dev == LED1_ON && flag1)
-//	{
-//		HAL_GPIO_WritePin(GPIOB,GPIO_PIN_13 , 1);
-//		flag1 = 0;
-//	}
-//	else if(state_dev == LED1_OFF && flag1)
-//	{
-//		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13, 0);
-//		flag1 = 0;
-//	}
-//	if(state_dev == FAN_ON && flag2)
-//	{
-//		HAL_GPIO_WritePin(GPIOB,GPIO_PIN_14 , 1);
-//		flag2 = 0;
-//	}
-//	else if(state_dev == FAN_OFF && flag2)
-//	{
-//		HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 0);
-//		flag2 = 0;
-//	}
+    	if(packed_stick.first_read||(HAL_GetTick() - packed_stick.demgiay1) > PERIODIC_SEND_TIME)
+    	{
+    		packed_stick.first_read = 0;
+    		packed_stick.demgiay1 = HAL_GetTick();
+//    		sht45_donvi.temperature_milli_degC = 32.02;
+//    		sht45_donvi.humidity_milli_RH = 67.06;
+//    		data1.BH1750_lux = 45.12;
+//	        snprintf(sensor_string.msg, sizeof(sensor_string.msg), "Temp: %0.2f humi: %0.2f light: %0.2f.",
+//	        		data1.temperature,data1.humidity,data1.BH1750_lux);
+//	        _log(sensor_string.msg);
+//    		MQTT_Pub(uid_pack.topic,sensor_string.msg);
+    		if(protocol_sensor.packet_flag == 0)
+    		{
+        		packet_temper(&data1.temperature, protocol_sensor.packet_big, &size);
+        		packet_humidity(&data1.humidity, protocol_sensor.packet_big, &size);
+        		packet_lux(&data1.BH1750_lux, protocol_sensor.packet_big, &size);
+        		protocol_sensor.packet_flag = endcode(protocol_sensor.packet_protocol,
+        		sizeof(protocol_sensor.packet_protocol), protocol_sensor.packet_big, size);
+    		}
+	        snprintf(sensor_string.msg, sizeof(sensor_string.msg),"%s", protocol_sensor.packet_protocol);
+	   		MQTT_Pub(uid_pack.topic, protocol_sensor.packet_protocol);
+//	   		sht45_donvi.temperature_milli_degC = 0;
+//	   		sht45_donvi.humidity_milli_RH = 0;
+//	   		data1.BH1750_lux = 0;
+    		decode_large(protocol_sensor.packet_protocol, packet_demo, &data1.temperature,
+    				&data1.humidity, &data1.BH1750_lux, &data1.packed_length);
+//    		MQTT_Pub("demo_f401_7392/home/sensor",packet_protocol);
+    	}
+    	uint8_t data[256] = {0};
+    	Get_uart_subbuff(data, 256);
+    	relay_control(data);
+    	Schedule_control(data);
+    	MQTT_ParseCommand(data);
+
+    	if (mqtt_command.valid)
+    	{
+    	    if (mqtt_command.cid == uid_pack.uid)
+    	    {
+    	        if (strcmp(mqtt_command.command, "set_relay") == 0)
+    	        {
+    	            if (mqtt_command.channel == 4)
+    	            {
+    	            	int i = 1;
+//    	                HAL_GPIO_WritePin(RELAY_GPIO_Port,
+//    	                                  RELAY_Pin,
+//    	                                  mqtt_command.state ?
+//    	                                  GPIO_PIN_SET : GPIO_PIN_RESET);
+    	            }
+    	        }
+    	    }
+    	}
+    	if(schedule_manager.schedule_flag)
+        {
+        	schedule_manager.schedule_flag = 0;
+        	HAL_RTC_DeactivateAlarm(&hrtc, RTC_ALARM_A);
+            // Tìm lịch theo schedule_due_id
+            for(uint8_t i = 0; i < schedule_manager.schedule_count; i++)
+            {
+                if(schedule_manager.schedule_list[i].id == schedule_manager.schdule_due_id)
+                {
+                    // Thực hiện điều khiển thiết bị
+                    break;
+                }
+            }
+            Schedule_SetNextAlarm();
+        }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -256,8 +480,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {

@@ -1,0 +1,3 @@
+../Core/Src/schedule_storage.c:20:17:Schedule_Checksum	2
+../Core/Src/schedule_storage.c:34:9:Schedule_Flash_Save	4
+../Core/Src/schedule_storage.c:109:9:Schedule_Flash_Load	5
