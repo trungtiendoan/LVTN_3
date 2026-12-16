@@ -38,6 +38,7 @@
 #include "bh1750.h"
 #include "schedule.h"
 #include "schedule_storage.h"
+#include "threshold.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,6 +74,8 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define STM32_UID_BASE 0x1FFF7A10U
+#define CMD_TOPIC "mydttrung/home/cmd"
+#define SCHEDULE_TOPIC "mydttrung/home/schedule"
 #define RELAY_CHANNEL(CHANNEL) (CHANNEL == 1 ? REALAY_CHANNEL_1 : \
 							CHANNEL == 2 ? REALAY_CHANNEL_2 : \
 							CHANNEL == 3 ? REALAY_CHANNEL_3 : \
@@ -210,6 +213,13 @@ void relay_control(uint32_t relay_channel, uint8_t state)
 	}
 }
 
+uint8_t relay_get_state(uint32_t relay_channel)
+{
+	if (relay_channel < 1 || relay_channel > 4)
+		return 0;
+	return relay_state.channel_state[relay_channel - 1];
+}
+
 void STM32_ReadUID(void)
 {
     uid_pack.uid[0] = *(uint32_t *)(STM32_UID_BASE);
@@ -326,10 +336,10 @@ void relay_event_pub(void)
 
 void ack_pub(uint32_t cid, const char *status)
 {
-    char ack_payload[64] = {0};
+    char ack_payload[96] = {0};
     snprintf(ack_payload, sizeof(ack_payload),
-             "{uid\":\"%s\",\"cid\":%lu,\"status\":\"%s\"}",
-             uid_pack.uid, (unsigned long)cid, status);
+             "{\"uid\":\"%s\",\"cid\":%lu,\"status\":\"%s\"}",
+             uid_pack.uid_str, (unsigned long)cid, status);
     MQTT_Pub(uid_pack.ack_topic, ack_payload);
 }
 
@@ -406,10 +416,12 @@ STM32_ReadUID();
 ESP8266_init();
 ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
 RTC_Update_From_NTP();
-MQTT_Sub("mydttrung/home/cmd");
-MQTT_Sub("mydttrung/home/schedule");
+MQTT_Sub(CMD_TOPIC);
+MQTT_Sub(SCHEDULE_TOPIC);
 Schedule_Init(&schedule_ss);
+Threshold_Init();
 Schedule_SetNextAlarm();
+Threshold_SubscribeAll();
 
   /* USER CODE END 2 */
 
@@ -477,10 +489,33 @@ Schedule_SetNextAlarm();
 //    		MQTT_Pub("demo_f401_7392/home/sensor",packet_protocol);
     	}
     	uint8_t data[256] = {0};
-    	if(Get_uart_subbuff(data, 256) != NULL)
+    	if (Get_uart_subbuff(data, sizeof(data)) != NULL)
     	{
-    		int ret = MQTT_ParseCommand((const char *)data, &mqtt_command.cid);
-			ack_pub(mqtt_command.cid, ret == 0 ? "success" : "error");
+    		char topic[96] = {0};
+    		char payload[256] = {0};
+
+    		if (ESP8266_ParseSubMessage((const char *)data,
+    				topic, sizeof(topic), payload, sizeof(payload)))
+    		{
+    			if (Threshold_IsSourceTopic(topic))
+    			{
+    				Threshold_HandleTelemetry(topic, payload);
+    			}
+    			else if (strcmp(topic, CMD_TOPIC) == 0 ||
+    					 strcmp(topic, SCHEDULE_TOPIC) == 0)
+    			{
+    				uint32_t cid = 0;
+    				int ret = MQTT_ParseCommand(payload, &cid);
+    				if (strcmp(topic, CMD_TOPIC) == 0)
+    					ack_pub(cid, ret == 0 ? "success" : "error");
+    			}
+    		}
+    		else
+    		{
+    			uint32_t cid = 0;
+    			int ret = MQTT_ParseCommand((const char *)data, &cid);
+    			ack_pub(cid, ret == 0 ? "success" : "error");
+    		}
     	}
 
     	if(schedule_manager.schedule_flag)

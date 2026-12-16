@@ -4,12 +4,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Parse one MQTT command JSON frame into the global mqtt_command struct. */
-void MQTT_ParseCommand(const char *json);
-
-/* Lower-level helpers used by command.c. */
+int MQTT_ParseCommand(const char *json, uint32_t *cid);
 int _parse_field(const char *payload, const char *field, char *data, size_t size);
-int set_relay_command(const char *payload, uint8_t *channel, uint8_t *state);
+int set_relay_command(const char *payload);
+int set_level_command(const char *payload);
 int command_handler(const char *payload);
 
 #endif /* __COMMAND_H */

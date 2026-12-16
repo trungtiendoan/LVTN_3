@@ -62,7 +62,7 @@ typedef struct
     uint8_t valid;
 } MQTT_Command_t;
 
-extern MQTT_Command_t mqtt_command[4];
+extern MQTT_Command_t mqtt_command;
 int MQTT_ParseCommand(const char *json, uint32_t* cid);
 uint8_t * Get_uart_buff(uint8_t * out, uint16_t size);
 int _wait_usart( uint32_t timeout);
@@ -72,7 +72,7 @@ void packet_temper(float* data_raw, uint8_t * data_large, uint8_t* size);
 void packet_humidity(float* data_raw, uint8_t * data_large, uint8_t* size);
 void packet_lux(float* data_raw, uint8_t * data_large, uint8_t* size);
 uint8_t endcode(char *payload, uint32_t size, char *data,  uint32_t length);
-void decode_large(uint8_t *payload, uint8_t *payload_out, float* a, float *b, float *c,uint8_t *packed_length);
+void decode_large(uint8_t *payload, uint8_t *payload_out, float* a, float *b, float *c, uint8_t *packed_length);
 
 /* USER CODE END Prototypes */
 

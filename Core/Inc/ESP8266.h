@@ -27,6 +27,9 @@ ESP_status ESP8266_init(void);
 ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t bufflen, char* ssid, char*password);
 ESP_status MQTT_Sub(char * subcribe);
 ESP_status MQTT_Pub(char * publish_topic, char* publish_string);
+uint8_t ESP8266_ParseSubMessage(const char *raw,
+                                char *topic, size_t topic_size,
+                                char *payload, size_t payload_size);
 STATE Subcribe_event_get_data(void);
 ESP_status ESP8266_WaitACK(char* out,
 		uint16_t length, char* ack, uint32_t timeout);

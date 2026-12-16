@@ -33,7 +33,7 @@ uint8_t buff[512] = {0};
 volatile uint8_t subrecv_flag = 0;
 uint8_t subBuff[512] = {0};
 
-MQTT_Command_t mqtt_command[4] = {0};
+MQTT_Command_t mqtt_command = {0};
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;

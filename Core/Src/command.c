@@ -2,6 +2,7 @@
 #include "usart.h"
 #include "schedule.h"
 #include "main.h"
+#include "threshold.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -153,10 +154,11 @@ int set_relay_command(const char *payload)
     uint8_t channel;
     uint8_t state;
 
-    if (payload == NULL || channel == NULL || state == NULL)
+    if (payload == NULL)
         return -1;
 
-    if (_parse_uint8(payload, "channel", &channel) != 0)
+    if (_parse_uint8(payload, "channel", &channel) != 0 ||
+        channel < 1 || channel > 4)
         return -1;
 
     if (_parse_bool(payload, "state", &state) != 0)
@@ -215,6 +217,7 @@ char timeofday(char* timeofday, uint8_t* hour, uint8_t* minute)
     sscanf(timeofday, "%*[^-]-%hhu:%hhu", hour, minute);
     if (*hour > 23 || *minute > 59)
         return 127;
+    return 0;
 }
 char actionofschedule(char* action, uint8_t* action_value)
 {
@@ -234,18 +237,9 @@ char actionofschedule(char* action, uint8_t* action_value)
     }
 }
 
-uint8_t get_schedule_cmt( char* payload )
+int _set_schedule_command(const char *payload)
 {
-	uint8_t *ptr_start;
 	uint8_t ret;
-	int cmt;
-	int id;
-	int device_id;
-	int action;
-	int hour;
-	int minute;
-	int enable;
-	int daymask;
 
     Schedule_t schedule = {0};
     
@@ -282,32 +276,30 @@ uint8_t get_schedule_cmt( char* payload )
 
     }
 
-    return cmt;
-	
+    return 0;
 }
 
 int _set_threshold_command(const char *payload)
 {
+    return Threshold_ApplyCommand(payload);
+}
+
+int set_level_command(const char *payload)
+{
     uint8_t channel;
-    _parse_uint8(payload, "channel", &channel);
+    uint8_t state;
 
-    if (payload == NULL || channel < 1 || channel > 4)
+    if (payload == NULL)
         return -1;
 
-    if (_parse_float(payload, "on_threshold", &mqtt_command[channel].on_threshold) != 0)
+    if (_parse_uint8(payload, "channel", &channel) != 0 ||
+        channel < 1 || channel > 4)
         return -1;
-    if (_parse_float(payload, "off_threshold", &mqtt_command[channel].off_threshold) != 0)
+
+    if (_parse_uint8(payload, "level", &state) != 0)
         return -1;
-    if (_parse_bool(payload, "enabled", &mqtt_command[channel].enabled) != 0)
-        return -1;
-    if (_read_optional_string(payload, "source_uid",
-                              mqtt_command[channel].source_uid,
-                              sizeof(mqtt_command[channel].source_uid)) != 0)
-        return -1;
-    if (_read_optional_string(payload, "source_field",
-                              mqtt_command[channel].source_field,
-                              sizeof(mqtt_command[channel].source_field)) != 0)
-        return -1;
+
+    relay_control(channel, state);
 
     return 0;
 }
@@ -328,7 +320,7 @@ int command_handler(const char *payload)
     }
     else if (strcmp(command, "set_level") == 0)
     {
-        return _parse_uint8(payload, "level", &mqtt_command[channel].level);
+        return set_level_command(payload);
     }
     else if (strcmp(command, "set_threshold") == 0)
     {
@@ -351,11 +343,21 @@ int command_handler(const char *payload)
 }
 
 
-int MQTT_ParseCommand(const char *json, uint32_t* cid)
+int MQTT_ParseCommand(const char *json, uint32_t *cid)
 {
     int ret;
+
+    if (cid != NULL)
+        *cid = 0;
+
+    if (json == NULL || cid == NULL)
+        return -1;
+
     memset(&mqtt_command, 0, sizeof(mqtt_command));
+
+    if (_parse_uint32(json, "cid", cid) == 0)
+        mqtt_command.cid = *cid;
+
     ret = command_handler(json);
-    *cid = mqtt_command.cid;
     return ret;
 }

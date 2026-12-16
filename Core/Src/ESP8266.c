@@ -211,6 +211,68 @@ static void mqtt_escape_payload(const char *in, char *out, size_t out_size)
 	out[j] = '\0';
 }
 
+/* Tách +MQTTSUBRECV:0,"<topic>",<len>,<payload> thành topic và payload. */
+uint8_t ESP8266_ParseSubMessage(const char *raw,
+                                char *topic, size_t topic_size,
+                                char *payload, size_t payload_size)
+{
+	const char *p;
+	const char *q;
+	const char *payload_start;
+	size_t len;
+	char *end = NULL;
+	unsigned long declared_len;
+
+	if (raw == NULL || topic == NULL || payload == NULL ||
+	    topic_size == 0 || payload_size == 0)
+		return 0;
+
+	p = strstr(raw, "+MQTTSUBRECV:");
+	if (p == NULL)
+		return 0;
+
+	p = strchr(p, '"');
+	if (p == NULL)
+		return 0;
+	p++;
+
+	q = strchr(p, '"');
+	if (q == NULL)
+		return 0;
+
+	len = (size_t)(q - p);
+	if (len >= topic_size)
+		return 0;
+	memcpy(topic, p, len);
+	topic[len] = '\0';
+
+	p = q + 1;
+	while (*p == ',' || *p == ' ')
+		p++;
+
+	declared_len = strtoul(p, &end, 10);
+	if (end == p || *end != ',')
+		return 0;
+
+	p = end + 1;
+	payload_start = p;
+
+	len = 0;
+	while (payload_start[len] != '\0' &&
+	       payload_start[len] != '\r' &&
+	       payload_start[len] != '\n')
+		len++;
+
+	if (declared_len < len)
+		len = (size_t)declared_len;
+	if (len >= payload_size)
+		return 0;
+
+	memcpy(payload, payload_start, len);
+	payload[len] = '\0';
+	return 1;
+}
+
 ESP_status MQTT_Pub(char * publish_topic, char* publish_string)
 
 {
