@@ -11,7 +11,7 @@
 #define THRESHOLD_FLASH_SECTOR  FLASH_SECTOR_6
 #define THRESHOLD_MAGIC         0x54485253U
 
-#define SOURCE_TOPIC_FORMAT     "demo_f401_7392/%s/home/sensor"
+#define SOURCE_TOPIC_FORMAT     "mydttrung/%s/sensor"
 
 typedef struct
 {

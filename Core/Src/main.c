@@ -74,8 +74,9 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define STM32_UID_BASE 0x1FFF7A10U
-#define CMD_TOPIC "mydttrung/home/cmd"
-#define SCHEDULE_TOPIC "mydttrung/home/schedule"
+#define CMD_TOPIC "mydttrung/%s/cmd"
+#define ACK_TOPIC "mydttrung/%s/ack"
+#define SCHEDULE_TOPIC "mydttrung/%s/schedule"
 #define RELAY_CHANNEL(CHANNEL) (CHANNEL == 1 ? REALAY_CHANNEL_1 : \
 							CHANNEL == 2 ? REALAY_CHANNEL_2 : \
 							CHANNEL == 3 ? REALAY_CHANNEL_3 : \
@@ -228,8 +229,8 @@ void STM32_ReadUID(void)
     sprintf(uid_pack.uid_str, "%08lX%08lX",
             (unsigned long)uid_pack.uid[1],
             (unsigned long)uid_pack.uid[2]);
-    sprintf(uid_pack.topic, "demo_f401_7392/%s/home/sensor", uid_pack.uid_str);
-    sprintf(uid_pack.ack_topic, "demo_f401_7392/home/ack");
+    sprintf(uid_pack.topic,CMD_TOPIC, uid_pack.uid_str);
+    sprintf(uid_pack.ack_topic,ACK_TOPIC, uid_pack.uid_str);
 }
 ESP_status temper_event_pub(float temper_data)
 {
@@ -416,8 +417,8 @@ STM32_ReadUID();
 ESP8266_init();
 ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
 RTC_Update_From_NTP();
-MQTT_Sub(CMD_TOPIC);
-MQTT_Sub(SCHEDULE_TOPIC);
+MQTT_Sub(uid_pack.topic);
+MQTT_Sub(uid_pack.ack_topic);
 Schedule_Init(&schedule_ss);
 Threshold_Init();
 Schedule_SetNextAlarm();
@@ -501,13 +502,11 @@ Threshold_SubscribeAll();
     			{
     				Threshold_HandleTelemetry(topic, payload);
     			}
-    			else if (strcmp(topic, CMD_TOPIC) == 0 ||
-    					 strcmp(topic, SCHEDULE_TOPIC) == 0)
+    			else if (strcmp(topic, uid_pack.topic) == 0 )
     			{
     				uint32_t cid = 0;
-    				int ret = MQTT_ParseCommand(payload, &cid);
-    				if (strcmp(topic, CMD_TOPIC) == 0)
-    					ack_pub(cid, ret == 0 ? "success" : "error");
+    				int ret = MQTT_ParseCommand(payload, &cid);   
+   					ack_pub(cid, ret == 0 ? "success" : "error");
     			}
     		}
     		else
