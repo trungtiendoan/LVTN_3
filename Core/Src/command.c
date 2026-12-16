@@ -1,346 +1,258 @@
 #include "command.h"
 #include "usart.h"
-#include "jsmn.h"
 
 #include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* Trả về token tiếp theo sau toàn bộ subtree */
-static int JSON_NextToken(jsmntok_t *tokens, int count, int index)
+/* Tìm con trỏ tới giá trị JSON của một field dạng "field": value */
+static const char *_find_field(const char *payload, const char *field)
 {
-    int i = index + 1;
+    char needle[48];
+    const char *ptr;
 
-    while (i < count && tokens[i].start < tokens[index].end)
-    {
-        i++;
-    }
+    if (payload == NULL || field == NULL)
+        return NULL;
 
-    return i;
+    snprintf(needle, sizeof(needle), "\"%s\"", field);
+    ptr = strstr(payload, needle);
+    if (ptr == NULL)
+        return NULL;
+
+    ptr += strlen(needle);
+    while (*ptr == ' ' || *ptr == '\t' || *ptr == '\r' || *ptr == '\n')
+        ptr++;
+
+    if (*ptr != ':')
+        return NULL;
+
+    ptr++;
+    while (*ptr == ' ' || *ptr == '\t' || *ptr == '\r' || *ptr == '\n')
+        ptr++;
+
+    return ptr;
 }
 
-/* So sánh nội dung string token với key */
-static uint8_t JSON_TokenEqual(const char *json, jsmntok_t *token, const char *str)
+static int _is_json_delimiter(char c)
 {
-    size_t len = strlen(str);
-
-    return (token->type == JSMN_STRING &&
-            (size_t)(token->end - token->start) == len &&
-            memcmp(json + token->start, str, len) == 0);
+    return c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' ||
+           c == '\r' || c == '\n' || c == '\0';
 }
 
-/* Tìm value theo tên key trong object */
-static int JSON_FindKey(const char *json,
-                        jsmntok_t *tokens,
-                        int count,
-                        int object_index,
-                        const char *key)
+/* Đọc field dạng chuỗi JSON, ví dụ "command": "set_relay" */
+int _parse_field(const char *payload, const char *field, char *data, size_t size)
 {
-    if (object_index < 0 || object_index >= count ||
-        tokens[object_index].type != JSMN_OBJECT)
-    {
+    const char *ptr = _find_field(payload, field);
+    size_t len = 0;
+
+    if (ptr == NULL || data == NULL || size == 0 || *ptr != '"')
         return -1;
-    }
 
-    int object_end = JSON_NextToken(tokens, count, object_index);
-    int i = object_index + 1;
-
-    while (i < object_end)
+    ptr++;
+    while (*ptr != '\0' && *ptr != '"')
     {
-        int value_index = i + 1;
-
-        if (value_index >= object_end)
+        if (len + 1 >= size)
             return -1;
-
-        if (JSON_TokenEqual(json, &tokens[i], key))
-            return value_index;
-
-        i = JSON_NextToken(tokens, count, value_index);
+        data[len++] = *ptr++;
     }
 
-    return -1;
-}
-
-/* Copy string token vào buffer */
-static uint8_t JSON_CopyString(const char *json,
-                               jsmntok_t *token,
-                               char *dest,
-                               size_t dest_size)
-{
-    if (token->type != JSMN_STRING)
-        return 0;
-
-    size_t len = (size_t)(token->end - token->start);
-
-    if (len >= dest_size)
-        return 0;
-
-    memcpy(dest, json + token->start, len);
-    dest[len] = '\0';
-
-    return 1;
-}
-
-/* Đọc số nguyên không dấu */
-static uint8_t JSON_ReadUInt(const char *json, jsmntok_t *token, uint32_t *value)
-{
-    if (token->type != JSMN_PRIMITIVE)
-        return 0;
-
-    uint32_t result = 0;
-
-    if (token->start >= token->end)
-        return 0;
-
-    for (int i = token->start; i < token->end; i++)
-    {
-        char c = json[i];
-
-        if (c < '0' || c > '9')
-            return 0;
-
-        uint32_t digit = (uint32_t)(c - '0');
-
-        if (result > (UINT32_MAX - digit) / 10U)
-            return 0;
-
-        result = result * 10U + digit;
-    }
-
-    *value = result;
-    return 1;
-}
-
-/* Đọc số thực không dấu (dạng 28 hoặc 28.5) */
-static uint8_t JSON_ReadFloat(const char *json, jsmntok_t *token, float *value)
-{
-    if (token->type != JSMN_PRIMITIVE || token->start >= token->end)
-        return 0;
-
-    double result = 0.0;
-    double divisor = 1.0;
-    uint8_t after_dot = 0;
-    uint8_t seen_digit = 0;
-
-    for (int i = token->start; i < token->end; i++)
-    {
-        char c = json[i];
-
-        if (c >= '0' && c <= '9')
-        {
-            seen_digit = 1;
-            result = result * 10.0 + (double)(c - '0');
-            if (after_dot)
-                divisor *= 10.0;
-        }
-        else if (c == '.' && !after_dot)
-        {
-            after_dot = 1;
-        }
-        else
-        {
-            return 0;
-        }
-    }
-
-    if (!seen_digit)
-        return 0;
-
-    *value = (float)(result / divisor);
-    return 1;
-}
-
-/* Đọc boolean token: 1 = true, 0 = false, -1 = không hợp lệ */
-static int8_t JSON_ReadBool(const char *json, jsmntok_t *token)
-{
-    int len;
-
-    if (token->type != JSMN_PRIMITIVE)
+    if (*ptr != '"')
         return -1;
 
-    len = token->end - token->start;
-
-    if (len == 4 && memcmp(json + token->start, "true", 4) == 0)
-        return 1;
-    if (len == 5 && memcmp(json + token->start, "false", 5) == 0)
-        return 0;
-
-    return -1;
+    data[len] = '\0';
+    return 0;
 }
 
-static uint8_t JSON_ReadU8(const char *json, jsmntok_t *token, uint8_t *value)
+static int _parse_uint32(const char *payload, const char *field, uint32_t *value)
+{
+    const char *ptr = _find_field(payload, field);
+    char *end = NULL;
+    unsigned long result;
+
+    if (ptr == NULL || value == NULL || *ptr == '-')
+        return -1;
+
+    result = strtoul(ptr, &end, 10);
+    if (end == ptr || !_is_json_delimiter(*end))
+        return -1;
+    if (result > UINT32_MAX)
+        return -1;
+
+    *value = (uint32_t)result;
+    return 0;
+}
+
+static int _parse_uint8(const char *payload, const char *field, uint8_t *value)
 {
     uint32_t temp;
 
-    if (!JSON_ReadUInt(json, token, &temp) || temp > UINT8_MAX)
-        return 0;
+    if (_parse_uint32(payload, field, &temp) != 0 || temp > UINT8_MAX)
+        return -1;
 
     *value = (uint8_t)temp;
-    return 1;
+    return 0;
 }
 
-static uint8_t JSON_CopyOptionalString(const char *json,
-                                       jsmntok_t *tokens,
-                                       int count,
-                                       int object_index,
-                                       const char *key,
-                                       char *dest,
-                                       size_t dest_size)
+static int _parse_float(const char *payload, const char *field, float *value)
 {
-    int index = JSON_FindKey(json, tokens, count, object_index, key);
+    const char *ptr = _find_field(payload, field);
+    char *end = NULL;
+    float result;
 
-    if (index < 0)
-        return 1;
-    return JSON_CopyString(json, &tokens[index], dest, dest_size);
+    if (ptr == NULL || value == NULL)
+        return -1;
+
+    result = strtof(ptr, &end);
+    if (end == ptr || !_is_json_delimiter(*end))
+        return -1;
+
+    *value = result;
+    return 0;
 }
 
-void MQTT_ParseCommand(const char *json)
+static int _parse_bool(const char *payload, const char *field, uint8_t *value)
 {
-    jsmn_parser parser;
-    jsmntok_t tokens[40];
+    const char *ptr = _find_field(payload, field);
 
-    const char *json_start;
-    int count;
-    int command_id_idx;
-    int cid_idx;
-    int command_idx;
-    int parameters_idx;
-    int channel_idx;
+    if (ptr == NULL || value == NULL)
+        return -1;
 
-    uint32_t cid_temp;
+    if (strncmp(ptr, "true", 4) == 0 && _is_json_delimiter(ptr[4]))
+    {
+        *value = 1;
+        return 0;
+    }
+
+    if (strncmp(ptr, "false", 5) == 0 && _is_json_delimiter(ptr[5]))
+    {
+        *value = 0;
+        return 0;
+    }
+
+    return -1;
+}
+
+static int _read_optional_string(const char *payload,
+                                 const char *field,
+                                 char *data,
+                                 size_t size)
+{
+    if (_find_field(payload, field) == NULL)
+        return 0;
+
+    return _parse_field(payload, field, data, size);
+}
+
+int set_relay_command(const char *payload, uint8_t *channel, uint8_t *state)
+{
+    char command[20] = {0};
+
+    if (payload == NULL || channel == NULL || state == NULL)
+        return -1;
+
+    if (_parse_field(payload, "command", command, sizeof(command)) != 0)
+        return -1;
+
+    if (strcmp(command, "set_relay") != 0)
+        return -1;
+
+    if (_parse_uint8(payload, "channel", channel) != 0)
+        return -1;
+
+    if (_parse_bool(payload, "state", state) != 0)
+        return -1;
+
+    return 0;
+}
+
+int command_handler(const char *payload)
+{
+    char command[20] = {0};
+
+    if (payload == NULL)
+        return -1;
 
     memset(&mqtt_command, 0, sizeof(mqtt_command));
 
-    if (json == NULL)
-        return;
+    if (_parse_field(payload, "command_id", mqtt_command.command_id,
+                     sizeof(mqtt_command.command_id)) != 0)
+        return -1;
 
-    json_start = strchr(json, '{');
-    if (json_start == NULL)
-        return;
+    if (_parse_uint32(payload, "cid", &mqtt_command.cid) != 0)
+        return -1;
 
-    jsmn_init(&parser);
-    count = jsmn_parse(&parser, json_start, strlen(json_start), tokens,
-                       (int)(sizeof(tokens) / sizeof(tokens[0])));
+    if (_parse_field(payload, "command", command, sizeof(command)) != 0)
+        return -1;
 
-    if (count <= 0 || tokens[0].type != JSMN_OBJECT)
-        return;
+    strncpy(mqtt_command.command, command, sizeof(mqtt_command.command) - 1);
 
-    command_id_idx = JSON_FindKey(json_start, tokens, count, 0, "command_id");
-    cid_idx = JSON_FindKey(json_start, tokens, count, 0, "cid");
-    command_idx = JSON_FindKey(json_start, tokens, count, 0, "command");
-    parameters_idx = JSON_FindKey(json_start, tokens, count, 0, "parameters");
+    if (_parse_uint8(payload, "channel", &mqtt_command.channel) != 0)
+        return -1;
 
-    if (command_id_idx < 0 || cid_idx < 0 ||
-        command_idx < 0 || parameters_idx < 0)
-        return;
-
-    if (tokens[parameters_idx].type != JSMN_OBJECT)
-        return;
-
-    if (!JSON_CopyString(json_start, &tokens[command_id_idx],
-                         mqtt_command.command_id, sizeof(mqtt_command.command_id)))
-        return;
-
-    if (!JSON_CopyString(json_start, &tokens[command_idx],
-                         mqtt_command.command, sizeof(mqtt_command.command)))
-        return;
-
-    if (!JSON_ReadUInt(json_start, &tokens[cid_idx], &cid_temp))
-        return;
-
-    channel_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "channel");
-    if (channel_idx < 0)
-        return;
-
-    if (!JSON_ReadU8(json_start, &tokens[channel_idx], &mqtt_command.channel))
-        return;
-
-    if (strcmp(mqtt_command.command, "set_relay") == 0)
+    if (strcmp(command, "set_relay") == 0)
     {
-        int state_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "state");
-        int8_t state;
-
-        if (state_idx < 0)
-            return;
-
-        state = JSON_ReadBool(json_start, &tokens[state_idx]);
-        if (state < 0)
-            return;
-
-        mqtt_command.state = (uint8_t)state;
+        if (_parse_bool(payload, "state", &mqtt_command.state) != 0)
+            return -1;
     }
-    else if (strcmp(mqtt_command.command, "set_level") == 0)
+    else if (strcmp(command, "set_level") == 0)
     {
-        int level_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "level");
-
-        if (level_idx < 0 ||
-            !JSON_ReadU8(json_start, &tokens[level_idx], &mqtt_command.level))
-            return;
+        if (_parse_uint8(payload, "level", &mqtt_command.level) != 0)
+            return -1;
     }
-    else if (strcmp(mqtt_command.command, "set_threshold") == 0)
+    else if (strcmp(command, "set_threshold") == 0)
     {
-        int on_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "on_threshold");
-        int off_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "off_threshold");
-        int enabled_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, "enabled");
-        int8_t enabled;
-
-        if (on_idx < 0 || off_idx < 0 || enabled_idx < 0)
-            return;
-
-        if (!JSON_ReadFloat(json_start, &tokens[on_idx], &mqtt_command.on_threshold))
-            return;
-
-        if (!JSON_ReadFloat(json_start, &tokens[off_idx], &mqtt_command.off_threshold))
-            return;
-
-        enabled = JSON_ReadBool(json_start, &tokens[enabled_idx]);
-        if (enabled < 0)
-            return;
-
-        mqtt_command.enabled = (uint8_t)enabled;
-
-        if (!JSON_CopyOptionalString(json_start, tokens, count, parameters_idx,
-                                     "source_uid", mqtt_command.source_uid,
-                                     sizeof(mqtt_command.source_uid)))
-            return;
-
-        if (!JSON_CopyOptionalString(json_start, tokens, count, parameters_idx,
-                                     "source_field", mqtt_command.source_field,
-                                     sizeof(mqtt_command.source_field)))
-            return;
+        if (_parse_float(payload, "on_threshold", &mqtt_command.on_threshold) != 0)
+            return -1;
+        if (_parse_float(payload, "off_threshold", &mqtt_command.off_threshold) != 0)
+            return -1;
+        if (_parse_bool(payload, "enabled", &mqtt_command.enabled) != 0)
+            return -1;
+        if (_read_optional_string(payload, "source_uid",
+                                  mqtt_command.source_uid,
+                                  sizeof(mqtt_command.source_uid)) != 0)
+            return -1;
+        if (_read_optional_string(payload, "source_field",
+                                  mqtt_command.source_field,
+                                  sizeof(mqtt_command.source_field)) != 0)
+            return -1;
     }
-    else if (strcmp(mqtt_command.command, "set_schedule") == 0)
+    else if (strcmp(command, "set_schedule") == 0)
     {
         for (uint8_t i = 0; i < 8; i++)
         {
             char key[8];
+            char entry[20] = {0};
 
-            key[0] = 's';
-            key[1] = 'c';
-            key[2] = 'h';
-            key[3] = (char)('1' + i);
-            key[4] = '\0';
+            snprintf(key, sizeof(key), "sch%u", (unsigned)(i + 1));
 
-            int entry_idx = JSON_FindKey(json_start, tokens, count, parameters_idx, key);
-            if (entry_idx < 0)
+            if (_find_field(payload, key) == NULL)
                 continue;
 
-            if (!JSON_CopyString(json_start, &tokens[entry_idx],
-                                 mqtt_command.schedule[mqtt_command.schedule_count],
-                                 sizeof(mqtt_command.schedule[0])))
-                return;
+            if (_parse_field(payload, key, entry, sizeof(entry)) != 0 ||
+                entry[0] == '\0')
+                return -1;
 
+            strncpy(mqtt_command.schedule[mqtt_command.schedule_count],
+                    entry, sizeof(mqtt_command.schedule[0]) - 1);
             mqtt_command.schedule_count++;
         }
     }
-    else if (strcmp(mqtt_command.command, "get_schedule") == 0)
+    else if (strcmp(command, "get_schedule") == 0)
     {
         /* Chỉ cần channel, đã đọc ở trên. */
     }
     else
     {
-        return;
+        return -1;
     }
 
-    mqtt_command.cid = cid_temp;
     mqtt_command.valid = 1;
+    return 0;
+}
+
+void MQTT_ParseCommand(const char *json)
+{
+    memset(&mqtt_command, 0, sizeof(mqtt_command));
+    command_handler(json);
 }
