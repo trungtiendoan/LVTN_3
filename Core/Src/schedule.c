@@ -8,6 +8,7 @@
 #include "schedule.h"
 #include "schedule_storage.h"
 #include "string.h"
+#include "stdint.h"
 
 schedule_manager_t schedule_manager = {0};
 
@@ -93,19 +94,22 @@ uint8_t Schedule_Add(Schedule_t *schedule)
 
     return 1;
 }
-uint8_t Schedule_Delete(uint16_t id)
+
+
+uint8_t _Schedule_FindIndexById(uint16_t id)
 {
-    uint8_t index = 0;
-
-    while(index < schedule_manager.schedule_count)
+    for(uint8_t i = 0; i < schedule_manager.schedule_count; i++)
     {
-        if(schedule_manager.schedule_list[index].id == id)
-            break;
-
-        index++;
+        if(schedule_manager.schedule_list[i].id == id)
+            return i;
     }
 
-    if(index == schedule_manager.schedule_count)
+    return 0xFF;
+}
+
+uint8_t _Schedule_delbyIndex(uint8_t index)
+{
+    if(index >= schedule_manager.schedule_count)
         return 0;
 
     Schedule_t backup[MAX_SCHEDULE];
@@ -130,6 +134,42 @@ uint8_t Schedule_Delete(uint16_t id)
 
     return 1;
 }
+uint8_t Schedule_Delete(uint16_t id)
+{
+    uint8_t index = _Schedule_FindIndexById(id);
+
+    if(index == 0xFF)
+        return 0;
+
+    return _Schedule_delbyIndex(index);
+}
+
+void Schedule_ClearbyDeviceId(uint8_t device_id)
+{
+    uint8_t index = 0;
+
+    while(index < schedule_manager.schedule_count)
+    {
+        if(schedule_manager.schedule_list[index].device_id == device_id)
+        {
+            _Schedule_delbyIndex(index);
+        }
+        else
+        {
+            index++;
+        }
+    }
+}
+
+void Schedule_Clear(void)
+{
+    schedule_manager.schedule_count = 0;
+
+    memset(schedule_manager.schedule_list, 0, sizeof(schedule_manager.schedule_list));
+
+    Schedule_Flash_Save();
+}
+
 uint8_t Schedule_Update(uint16_t id, Schedule_t *schedule)
 {
     if(!Schedule_Validate(schedule))
@@ -253,6 +293,7 @@ void Schedule_Clear(void)
 
     Schedule_Flash_Save();
 }
+
 uint8_t Schedule_CheckDay(Schedule_t *schedule,
                           uint8_t weekday)
 {
@@ -264,6 +305,7 @@ uint8_t Schedule_CheckDay(Schedule_t *schedule,
 
     return (schedule->day_mask & mask) ? 1 : 0;
 }
+
 uint32_t Schedule_TimeToNext(uint8_t *next_index)
 {
     RTC_TimeTypeDef time;
@@ -323,56 +365,9 @@ uint32_t Schedule_TimeToNext(uint8_t *next_index)
 
     return min_time;
 }
-void Schedule_Task(void)
-{
-    static uint32_t last_check = 0;
 
-    uint32_t now = HAL_GetTick();
 
-    // Kiểm tra mỗi 100 ms
-    if(now - last_check < 100)
-        return;
 
-    last_check = now;
-
-    RTC_TimeTypeDef time;
-    RTC_DateTypeDef date;
-
-    HAL_RTC_GetTime(&hrtc, &time, RTC_FORMAT_BIN);
-    HAL_RTC_GetDate(&hrtc, &date, RTC_FORMAT_BIN);
-
-    static uint32_t last_executed_date[MAX_SCHEDULE] = {0};
-
-    uint32_t today =
-          date.Year * 10000U
-        + date.Month * 100U
-        + date.Date;
-
-    for(uint8_t i = 0; i < schedule_manager.schedule_count; i++)
-    {
-        Schedule_t *schedule = &schedule_manager.schedule_list[i];
-
-        if(!schedule->enabled)
-            continue;
-
-        if(!Schedule_CheckDay(schedule, date.WeekDay))
-            continue;
-
-        if(time.Hours != schedule->hour ||
-           time.Minutes != schedule->minute)
-            continue;
-
-        // Tránh thực hiện lại lịch trong cùng một ngày
-        if(last_executed_date[i] == today)
-            continue;
-
-        schedule_manager.schdule_due_id = schedule->id;
-
-        schedule_manager.schedule_flag = 1;
-
-        last_executed_date[i] = today;
-    }
-}
 void Schedule_SetNextAlarm(void)
 {
     RTC_TimeTypeDef time;

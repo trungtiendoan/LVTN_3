@@ -73,6 +73,7 @@ void Error_Handler(void);
 #define RST_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
+void relay_control(uint32_t relay_channel, uint8_t state);
 
 /* USER CODE END Private defines */
 

@@ -10,7 +10,7 @@
 
 #include "main.h"
 
-#define MAX_SCHEDULE 20
+#define MAX_SCHEDULE 32
 
 typedef struct
 {
@@ -66,6 +66,7 @@ uint8_t Schedule_Delete(uint16_t id);
 // Sửa lịch theo ID
 uint8_t Schedule_Update(uint16_t id, Schedule_t *schedule);
 
+uint8_t Schedule_ClearbyDeviceId(uint8_t device_id);
 // Kiểm tra và thực thi lịch
 void Schedule_Process(void);
 

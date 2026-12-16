@@ -42,7 +42,10 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+#define REALAY_CHANNEL_1 GPIO_PIN_12
+#define REALAY_CHANNEL_2 GPIO_PIN_13
+#define REALAY_CHANNEL_3 GPIO_PIN_14
+#define REALAY_CHANNEL_4 GPIO_PIN_15
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -70,7 +73,15 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define STM32_UID_BASE 0x1FFF7A10U
+#define RELAY_CHANNEL(CHANNEL) (CHANNEL == 1 ? REALAY_CHANNEL_1 : \
+							CHANNEL == 2 ? REALAY_CHANNEL_2 : \
+							CHANNEL == 3 ? REALAY_CHANNEL_3 : \
+							CHANNEL == 4 ? REALAY_CHANNEL_4 : 0)
 
+#define MESSAGE_FORMAT "{\"uid\": \"%s\", %s, \"ts\": %lu}" 
+#define RELAY_MESSAGE(CHANNEL, STATE) "\"relay_%d\": %s", CHANNEL, STATE ? "true" : "false"
+#define TEMPERATURE_MESSAGE(TEMP) "\"temperature\": %.2f", TEMP
+#define HUMIDITY_MESSAGE(HUM) "\"humidity\": %.2f", HUM
 
 typedef struct{
 	uint32_t uid[3];
@@ -78,6 +89,7 @@ typedef struct{
 	char ack_topic[80];
 	char uid_str[25];
 }uid_stm32;
+
 uid_stm32 uid_pack = {0};
 typedef struct {
 	char msg[256];
@@ -91,6 +103,24 @@ typedef struct{
 	uint8_t first_read ;
 
 }time_stick;
+
+typedef  union{ 
+	struct{
+		uint8_t	 channel1_state;
+		uint8_t	 channel2_state;
+		uint8_t	 channel3_state;
+		uint8_t	 channel4_state;
+		uint8_t	 channel1_automation;
+		uint8_t	 channel2_automation;
+		uint8_t	 channel3_automation;
+		uint8_t	 channel4_automation;
+	};
+	uint8_t channel_state[8];
+}relay_t;
+
+
+relay_t relay_state = {0};
+
 time_stick sht45_stick ={
     .demgiay1 = 0,
     .demgiay2 = 0,
@@ -101,6 +131,7 @@ time_stick packed_stick = {
 	    .demgiay2 = 0,
 	    .first_read = 1
 };
+
 typedef struct{
 	uint8_t error;
 }error_tem;
@@ -157,38 +188,28 @@ void Schedule_control(uint8_t* data)
 	}
 }
 
-void relay_control(uint8_t* search)
+void message_packet_pub(uint8_t *data, uint32_t length)
 {
-	if(strstr(search,"+MQTTSUBRECV:0,") != NULL)
+	uint8_t payload[256] = {0};
+	snprintf((char*)payload, sizeof(payload), MESSAGE_FORMAT,
+			uid_pack.uid_str, data, HAL_GetTick());
+	MQTT_Pub(uid_pack.topic,(char*)payload);
+}
+
+void relay_control(uint32_t relay_channel, uint8_t state)
+{
+	relay_state.channel_state[relay_channel - 1] = state;
+
+	if (state)
 	{
-		_log("Vi dieu khien da nhan duoc chuoi:");
-		_log(search);
-		if(strstr(search,"101") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, 1);
-		}
-		if(strstr(search,"100") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, 0);
-		}
-		if(strstr(search,"201") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13, 1);
-		}
-		if(strstr(search,"200") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_13, 0);
-		}
-		if(strstr(search,"301") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 1);
-		}
-		if(strstr(search,"300") != NULL)
-		{
-			HAL_GPIO_WritePin(GPIOB, GPIO_PIN_14, 0);
-		}
+		HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_SET);
+	}
+	else
+	{
+		HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_RESET);
 	}
 }
+
 void STM32_ReadUID(void)
 {
     uid_pack.uid[0] = *(uint32_t *)(STM32_UID_BASE);
@@ -279,6 +300,39 @@ ESP_status light_event_pub(float  lux_data)
     }
 }
 
+void relay_event_data(uint8_t *data)
+{
+	uint8_t payload[150] = {0};
+	uint8_t* ptr = payload;
+	for(uint8_t channel = 1; channel <= 4; channel++)
+	{
+		uint8_t state = relay_state.channel_state[channel - 1];
+		snprintf((char*)ptr, sizeof(payload), RELAY_MESSAGE(channel, state));
+		ptr += strlen((char*)ptr);
+		if(channel < 4)
+		{
+			snprintf((char*)ptr, sizeof(payload), ", ");
+			ptr += strlen((char*)ptr);
+		}
+	}
+}
+
+void relay_event_pub(void)
+{
+	uint8_t payload[150] = {0};
+	relay_event_data(payload);
+	message_packet_pub(payload, strlen((char*)payload));
+}
+
+void ack_pub(uint32_t cid, const char *status)
+{
+    char ack_payload[64] = {0};
+    snprintf(ack_payload, sizeof(ack_payload),
+             "{uid\":\"%s\",\"cid\":%lu,\"status\":\"%s\"}",
+             uid_pack.uid, (unsigned long)cid, status);
+    MQTT_Pub(uid_pack.ack_topic, ack_payload);
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -346,12 +400,14 @@ void Servo_SetAngle(uint8_t angle)
 
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
 }
+
+
 STM32_ReadUID();
 ESP8266_init();
 ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
 RTC_Update_From_NTP();
-MQTT_Sub("demo_f401_7392/home/cmd");
-MQTT_Sub("demo_f401_7392/home/schedule");
+MQTT_Sub("mydttrung/home/cmd");
+MQTT_Sub("mydttrung/home/schedule");
 Schedule_Init(&schedule_ss);
 Schedule_SetNextAlarm();
 
@@ -421,19 +477,12 @@ Schedule_SetNextAlarm();
 //    		MQTT_Pub("demo_f401_7392/home/sensor",packet_protocol);
     	}
     	uint8_t data[256] = {0};
-    	Get_uart_subbuff(data, 256);
-    	relay_control(data);
-    	Schedule_control(data);
-    	MQTT_ParseCommand((const char *)data);
-
-    	if (mqtt_command.valid)
+    	if(Get_uart_subbuff(data, 256) != NULL)
     	{
-    		char ack_payload[64] = {0};
-    		snprintf(ack_payload, sizeof(ack_payload),
-    				"{\"cid\":%lu,\"status\":\"success\"}",
-    				(unsigned long)mqtt_command.cid);
-    		MQTT_Pub(uid_pack.ack_topic, ack_payload);
+    		int ret = MQTT_ParseCommand((const char *)data, &mqtt_command.cid);
+			ack_pub(mqtt_command.cid, ret == 0 ? "success" : "error");
     	}
+
     	if(schedule_manager.schedule_flag)
         {
         	schedule_manager.schedule_flag = 0;
@@ -444,6 +493,8 @@ Schedule_SetNextAlarm();
                 if(schedule_manager.schedule_list[i].id == schedule_manager.schdule_due_id)
                 {
                     // Thực hiện điều khiển thiết bị
+					relay_control(RELAY_CHANNEL(schedule_manager.schedule_list[i].device_id), schedule_manager.schedule_list[i].action);
+					relay_event_pub();
                     break;
                 }
             }
