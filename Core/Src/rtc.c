@@ -239,7 +239,7 @@ uint8_t ESP_GetWeekday(char *weekday)
     for (uint8_t i = 0; i < 7; i++)
     {
         if (strcmp(weekday, days[i]) == 0)
-            return i + 1;
+            return i == 0 ? RTC_WEEKDAY_SUNDAY : i;
     }
 
     return 0;

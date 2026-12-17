@@ -161,15 +161,6 @@ void Schedule_ClearbyDeviceId(uint8_t device_id)
     }
 }
 
-void Schedule_Clear(void)
-{
-    schedule_manager.schedule_count = 0;
-
-    memset(schedule_manager.schedule_list, 0, sizeof(schedule_manager.schedule_list));
-
-    Schedule_Flash_Save();
-}
-
 uint8_t Schedule_Update(uint16_t id, Schedule_t *schedule)
 {
     if(!Schedule_Validate(schedule))
@@ -306,7 +297,8 @@ uint8_t Schedule_CheckDay(Schedule_t *schedule,
     return (schedule->day_mask & mask) ? 1 : 0;
 }
 
-uint32_t Schedule_TimeToNext(uint8_t *next_index)
+static uint32_t Schedule_TimeToNext(uint8_t *next_index,
+                                    uint8_t *next_weekday)
 {
     RTC_TimeTypeDef time;
     RTC_DateTypeDef date;
@@ -314,8 +306,9 @@ uint32_t Schedule_TimeToNext(uint8_t *next_index)
     uint32_t min_time = 0xFFFFFFFF;
 
     *next_index = 0xFF;
+    *next_weekday = 0xFF;
 
-    // Đọc RTC
+    // Đọc RTC một lần duy nhất để chọn cả lịch và thứ của alarm.
     HAL_RTC_GetTime(&hrtc, &time, RTC_FORMAT_BIN);
     HAL_RTC_GetDate(&hrtc, &date, RTC_FORMAT_BIN);
 
@@ -359,6 +352,7 @@ uint32_t Schedule_TimeToNext(uint8_t *next_index)
             {
                 min_time = remaining;
                 *next_index = i;
+                *next_weekday = weekday;
             }
         }
     }
@@ -366,68 +360,27 @@ uint32_t Schedule_TimeToNext(uint8_t *next_index)
     return min_time;
 }
 
-
-
 void Schedule_SetNextAlarm(void)
 {
-    RTC_TimeTypeDef time;
-    RTC_DateTypeDef date;
-
     uint8_t next_index;
+    uint8_t target_weekday;
 
-    // Tìm thời gian còn lại đến lịch gần nhất
-    uint32_t remaining = Schedule_TimeToNext(&next_index);
+    // Tìm lịch gần nhất và thứ tương ứng từ cùng một lần đọc RTC.
+    uint32_t remaining = Schedule_TimeToNext(&next_index, &target_weekday);
 
     // Không có lịch hợp lệ
-    if(remaining == 0xFFFFFFFF || next_index == 0xFF)
+    if(remaining == 0xFFFFFFFF || next_index == 0xFF ||
+       target_weekday == 0xFF)
     {
+        schedule_manager.schdule_due_id = 0;
         HAL_RTC_DeactivateAlarm(&hrtc, RTC_ALARM_A);
         return;
     }
 
-    // Đọc thời gian RTC
-    HAL_RTC_GetTime(&hrtc, &time, RTC_FORMAT_BIN);
-    HAL_RTC_GetDate(&hrtc, &date, RTC_FORMAT_BIN);
-
-    uint32_t current_time =
-          time.Hours * 3600U
-        + time.Minutes * 60U
-        + time.Seconds;
-
     Schedule_t *schedule = &schedule_manager.schedule_list[next_index];
 
-    uint32_t target_time =
-          schedule->hour * 3600U
-        + schedule->minute * 60U;
-
-    uint8_t target_weekday = 0xFF;
-
-    // Tìm thứ tương ứng với thời gian gần nhất
-    for(uint8_t day = 0; day < 7; day++)
-    {
-        uint8_t weekday =
-            ((date.WeekDay - 1 + day) % 7) + 1;
-
-        if(!Schedule_CheckDay(schedule, weekday))
-            continue;
-
-        int32_t delta = (int32_t)target_time -
-                        (int32_t)current_time;
-
-        int32_t temp = delta + day * 86400;
-
-        if(temp > 0 && (uint32_t)temp == remaining)
-        {
-            target_weekday = weekday;
-            break;
-        }
-    }
-
-    if(target_weekday == 0xFF)
-        return;
-
     // Lưu ID lịch sắp thực hiện
-    schedule_manager.schdule_due_id= schedule->id;
+    schedule_manager.schdule_due_id = schedule->id;
 
     // Cấu hình Alarm A
     RTC_AlarmTypeDef alarm = {0};
@@ -454,5 +407,9 @@ void Schedule_SetNextAlarm(void)
     HAL_RTC_DeactivateAlarm(&hrtc, RTC_ALARM_A);
 
     // Kích hoạt Alarm mới
-    HAL_RTC_SetAlarm_IT(&hrtc, &alarm, RTC_FORMAT_BIN);
+    if(HAL_RTC_SetAlarm_IT(&hrtc, &alarm, RTC_FORMAT_BIN) != HAL_OK)
+    {
+        schedule_manager.schdule_due_id = 0;
+        HAL_RTC_DeactivateAlarm(&hrtc, RTC_ALARM_A);
+    }
 }
