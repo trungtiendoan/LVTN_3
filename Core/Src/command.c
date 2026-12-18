@@ -214,9 +214,15 @@ char Dayofweek(char* dateofweek, uint8_t* mark)
 
 char timeofday(char* timeofday, uint8_t* hour, uint8_t* minute)
 {
-    sscanf(timeofday, "%*[^-]-%hhu:%hhu", hour, minute);
-    if (*hour > 23 || *minute > 59)
+	unsigned int h, m;
+    sscanf(timeofday, "%*[^-]-%u:%u", &h, &m);
+    if (h > 23 || m > 59)
         return 127;
+    else
+    {
+    	*hour = h;
+    	*minute = m;
+    }
     return 0;
 }
 char actionofschedule(char* action, uint8_t* action_value)
@@ -250,7 +256,7 @@ int _set_schedule_command(const char *payload)
     {
         char key[8];
         char entry[20] = {0};
-
+        schedule.day_mask = 0;
         snprintf(key, sizeof(key), "sch%u", (unsigned)(i + 1));
 
         if (_find_field(payload, key) == NULL)
@@ -275,7 +281,7 @@ int _set_schedule_command(const char *payload)
         Schedule_Add(&schedule);
 
     }
-
+    Schedule_SetNextAlarm();
     return 0;
 }
 
@@ -333,6 +339,11 @@ int command_handler(const char *payload)
     else if (strcmp(command, "get_schedule") == 0)
     {
         /* Chỉ cần channel, đã đọc ở trên. */
+    }
+    else if (strcmp(command, "del_schedule") == 0)
+    {
+    	Schedule_Clear();
+    	return 0;
     }
     else
     {

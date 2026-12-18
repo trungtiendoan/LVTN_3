@@ -205,5 +205,5 @@ CCS811_STATUS CCS811_Init(I2C_HandleTypeDef *hi2c)
             return CCS811_ERROR;
     }
 
-    return CCS811_SetMode(CCS811_MODE_1SEC);
+    return CCS811_SetMode(CCS811_MODE_10SEC);
 }

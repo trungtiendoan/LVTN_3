@@ -134,6 +134,16 @@ uint8_t _Schedule_delbyIndex(uint8_t index)
 
     return 1;
 }
+
+void Schedule_Clear(void)
+{
+    schedule_manager.schedule_count = 0;
+
+    memset(schedule_manager.schedule_list, 0, sizeof(schedule_manager.schedule_list));
+
+    Schedule_Flash_Save();
+}
+
 uint8_t Schedule_Delete(uint16_t id)
 {
     uint8_t index = _Schedule_FindIndexById(id);
@@ -144,7 +154,7 @@ uint8_t Schedule_Delete(uint16_t id)
     return _Schedule_delbyIndex(index);
 }
 
-void Schedule_ClearbyDeviceId(uint8_t device_id)
+uint8_t Schedule_ClearbyDeviceId(uint8_t device_id)
 {
     uint8_t index = 0;
 
@@ -159,6 +169,8 @@ void Schedule_ClearbyDeviceId(uint8_t device_id)
             index++;
         }
     }
+
+    return 0;
 }
 
 uint8_t Schedule_Update(uint16_t id, Schedule_t *schedule)
@@ -267,6 +279,7 @@ void Schedule_Process(void)
         last_trigger[i] = today;
     }
 }
+
 Schedule_t *Schedule_GetList(uint8_t *count)
 {
     if(count != NULL)
@@ -275,14 +288,6 @@ Schedule_t *Schedule_GetList(uint8_t *count)
     }
 
     return schedule_manager.schedule_list;
-}
-void Schedule_Clear(void)
-{
-	schedule_manager.schedule_count = 0;
-
-    memset(schedule_manager.schedule_list, 0, sizeof(schedule_manager.schedule_list));
-
-    Schedule_Flash_Save();
 }
 
 uint8_t Schedule_CheckDay(Schedule_t *schedule,

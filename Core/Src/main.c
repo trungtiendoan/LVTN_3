@@ -39,6 +39,7 @@
 #include "schedule.h"
 #include "schedule_storage.h"
 #include "threshold.h"
+#include "ccs811.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -74,9 +75,9 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define STM32_UID_BASE 0x1FFF7A10U
-#define CMD_TOPIC "mydttrung/%s/cmd"
+#define CMD_TOPIC "mydttrung/%s/command"
 #define ACK_TOPIC "mydttrung/%s/ack"
-#define SCHEDULE_TOPIC "mydttrung/%s/schedule"
+#define DATA_TOPIC "mydttrung/%s/data"
 #define RELAY_CHANNEL(CHANNEL) (CHANNEL == 1 ? REALAY_CHANNEL_1 : \
 							CHANNEL == 2 ? REALAY_CHANNEL_2 : \
 							CHANNEL == 3 ? REALAY_CHANNEL_3 : \
@@ -90,6 +91,7 @@ void SystemClock_Config(void);
 typedef struct{
 	uint32_t uid[3];
 	char topic[80];
+	char cmd_topic[80];
 	char ack_topic[80];
 	char uid_str[25];
 }uid_stm32;
@@ -229,8 +231,9 @@ void STM32_ReadUID(void)
     sprintf(uid_pack.uid_str, "%08lX%08lX",
             (unsigned long)uid_pack.uid[1],
             (unsigned long)uid_pack.uid[2]);
-    sprintf(uid_pack.topic,CMD_TOPIC, uid_pack.uid_str);
+    sprintf(uid_pack.topic,DATA_TOPIC, uid_pack.uid_str);
     sprintf(uid_pack.ack_topic,ACK_TOPIC, uid_pack.uid_str);
+    sprintf(uid_pack.cmd_topic, CMD_TOPIC, uid_pack.uid_str);
 }
 ESP_status temper_event_pub(float temper_data)
 {
@@ -313,16 +316,15 @@ ESP_status light_event_pub(float  lux_data)
 
 void relay_event_data(uint8_t *data)
 {
-	uint8_t payload[150] = {0};
-	uint8_t* ptr = payload;
+	uint8_t* ptr = data;
 	for(uint8_t channel = 1; channel <= 4; channel++)
 	{
 		uint8_t state = relay_state.channel_state[channel - 1];
-		snprintf((char*)ptr, sizeof(payload), RELAY_MESSAGE(channel, state));
+		sprintf((char*)ptr, RELAY_MESSAGE(channel, state));
 		ptr += strlen((char*)ptr);
 		if(channel < 4)
 		{
-			snprintf((char*)ptr, sizeof(payload), ", ");
+			sprintf((char*)ptr, ", ");
 			ptr += strlen((char*)ptr);
 		}
 	}
@@ -392,7 +394,8 @@ sensirion_i2c_hal_sleep_usec(10000);
 
 BH1750_Init(&hi2c1);
 BH1750_SetMode(CONTINUOUS_HIGH_RES_MODE_2);
-
+if(CCS811_Init(&hi2c1))
+	_log("init ccs811 fail");
 HAL_TIM_Base_Start(&htim3);
 HAL_TIM_Base_Start(&htim1);
 HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
@@ -417,7 +420,7 @@ STM32_ReadUID();
 ESP8266_init();
 ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
 RTC_Update_From_NTP();
-MQTT_Sub(uid_pack.topic);
+MQTT_Sub(uid_pack.cmd_topic);
 MQTT_Sub(uid_pack.ack_topic);
 Schedule_Init(&schedule_ss);
 Threshold_Init();
@@ -465,29 +468,32 @@ Threshold_SubscribeAll();
     	{
     		packed_stick.first_read = 0;
     		packed_stick.demgiay1 = HAL_GetTick();
-//    		sht45_donvi.temperature_milli_degC = 32.02;
-//    		sht45_donvi.humidity_milli_RH = 67.06;
-//    		data1.BH1750_lux = 45.12;
-//	        snprintf(sensor_string.msg, sizeof(sensor_string.msg), "Temp: %0.2f humi: %0.2f light: %0.2f.",
-//	        		data1.temperature,data1.humidity,data1.BH1750_lux);
-//	        _log(sensor_string.msg);
-//    		MQTT_Pub(uid_pack.topic,sensor_string.msg);
-    		if(protocol_sensor.packet_flag == 0)
-    		{
-        		packet_temper(&data1.temperature, protocol_sensor.packet_big, &size);
-        		packet_humidity(&data1.humidity, protocol_sensor.packet_big, &size);
-        		packet_lux(&data1.BH1750_lux, protocol_sensor.packet_big, &size);
-        		protocol_sensor.packet_flag = endcode(protocol_sensor.packet_protocol,
-        		sizeof(protocol_sensor.packet_protocol), protocol_sensor.packet_big, size);
-    		}
-	        snprintf(sensor_string.msg, sizeof(sensor_string.msg),"%s", protocol_sensor.packet_protocol);
-	   		MQTT_Pub(uid_pack.topic, protocol_sensor.packet_protocol);
-//	   		sht45_donvi.temperature_milli_degC = 0;
-//	   		sht45_donvi.humidity_milli_RH = 0;
-//	   		data1.BH1750_lux = 0;
-    		decode_large(protocol_sensor.packet_protocol, packet_demo, &data1.temperature,
-    				&data1.humidity, &data1.BH1750_lux, &data1.packed_length);
-//    		MQTT_Pub("demo_f401_7392/home/sensor",packet_protocol);
+    		CCS811_Data ccs_data = {0};
+    		CCS811_ReadData(&ccs_data);
+/*    		sht45_donvi.temperature_milli_degC = 32.02;
+    		sht45_donvi.humidity_milli_RH = 67.06;
+    		data1.BH1750_lux = 45.12;*/
+	        snprintf(sensor_string.msg, sizeof(sensor_string.msg),
+	        		"{\"temp\": %0.2f, \"humi\": %0.2f, \"light\": %0.2f, \"co2\": %d, \"tvoc\": %d}",
+	        		data1.temperature,data1.humidity,data1.BH1750_lux, ccs_data.eco2, ccs_data.tvoc);
+	        _log(sensor_string.msg);
+    		MQTT_Pub(uid_pack.topic,sensor_string.msg);
+//    		if(protocol_sensor.packet_flag == 0)
+//    		{
+//        		packet_temper(&data1.temperature, protocol_sensor.packet_big, &size);
+//        		packet_humidity(&data1.humidity, protocol_sensor.packet_big, &size);
+//        		packet_lux(&data1.BH1750_lux, protocol_sensor.packet_big, &size);
+//        		protocol_sensor.packet_flag = endcode(protocol_sensor.packet_protocol,
+//        		sizeof(protocol_sensor.packet_protocol), protocol_sensor.packet_big, size);
+//    		}
+//	        snprintf(sensor_string.msg, sizeof(sensor_string.msg),"%s", protocol_sensor.packet_protocol);
+//	   		MQTT_Pub(uid_pack.topic, protocol_sensor.packet_protocol);
+////	   		sht45_donvi.temperature_milli_degC = 0;
+////	   		sht45_donvi.humidity_milli_RH = 0;
+////	   		data1.BH1750_lux = 0;
+////    		decode_large(protocol_sensor.packet_protocol, packet_demo, &data1.temperature,
+////    				&data1.humidity, &data1.BH1750_lux, &data1.packed_length);
+////    		MQTT_Pub("demo_f401_7392/home/sensor",packet_protocol);
     	}
     	uint8_t data[256] = {0};
     	if (Get_uart_subbuff(data, sizeof(data)) != NULL)
@@ -502,14 +508,14 @@ Threshold_SubscribeAll();
     			{
     				Threshold_HandleTelemetry(topic, payload);
     			}
-    			else if (strcmp(topic, uid_pack.topic) == 0 )
+    			else if (strcmp(topic, uid_pack.cmd_topic) == 0 )
     			{
     				uint32_t cid = 0;
     				int ret = MQTT_ParseCommand(payload, &cid);   
    					ack_pub(cid, ret == 0 ? "success" : "error");
     			}
     		}
-    		else
+    		else if (strcmp(topic, uid_pack.cmd_topic) == 0 )
     		{
     			uint32_t cid = 0;
     			int ret = MQTT_ParseCommand((const char *)data, &cid);

@@ -174,7 +174,6 @@ ESP_status MQTT_Sub(char * subcribe)
 	ESP_status res;
 	_log("Dang tien hanh subcribe");
 	char MQTT_SUB[256] = {0};
-	char Print_buffer[256] = {0};
 	char log[512] = {0};
 	memset(log,0,512);
 	res = ESP8266_SendCommand("AT+MQTTSUB?\r\n", "OK", log, 512, 1000);
@@ -279,23 +278,25 @@ ESP_status MQTT_Pub(char * publish_topic, char* publish_string)
 	ESP_status res;
 	_log("Dang tien hanh publish");
 	static char MQTT_PUB[1024];
-	static char escaped[768];
 	char Print_buffer[512] = {0};
 	char log[512];
 	memset(MQTT_PUB, 0, sizeof(MQTT_PUB));
-	mqtt_escape_payload(publish_string, escaped, sizeof(escaped));
-	snprintf(MQTT_PUB,sizeof(MQTT_PUB),"AT+MQTTPUB=0,\"%s\",\"%s\",0,0\r\n",publish_topic,escaped);
 	memset(log,0,512);
-	res =ESP8266_SendCommand(MQTT_PUB, "OK", log, 512, 10000);
+	snprintf(MQTT_PUB,sizeof(MQTT_PUB),"AT+MQTTPUBRAW=0,\"%s\",%d,0,0\r\n",publish_topic, strlen(publish_string));
+	ESP8266_SendCommand(MQTT_PUB,">", log, 512,10000);
+	res =ESP8266_SendCommand(publish_string, "OK", log, 512, 10000);
 	_log(log);
 	if(res == ESP_OK)
 	{
 		snprintf(Print_buffer,sizeof(Print_buffer),"Da publish thanh cong voi" \
-				" topic la %s voi noi dung la: %s",publish_topic,publish_string);
+				" topic la %s voi noi dung la: %s",publish_topic,MQTT_PUB);
 		_log(Print_buffer);
 	}
 	if(res == ESP_error)
 	{
+		snprintf(Print_buffer,sizeof(Print_buffer),"Da publish thanh cong voi" \
+				" topic la %s voi noi dung la: %s",publish_topic,MQTT_PUB);
+		_log(Print_buffer);
 		_log("That bai khi publish");
 		return res;
 	}

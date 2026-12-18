@@ -284,7 +284,12 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 		HAL_UARTEx_ReceiveToIdle_DMA(&huart1, buff, sizeof(buff));
 	}
 }
-int _log( char* data )
+
+//int _log(char* data)
+//{
+//	return 0;
+//}
+__weak int  _log( char* data )
 {
 	char out[256] = {0};
 	sprintf(out, "%s\r\n", data);
@@ -307,6 +312,7 @@ void decode_large(uint8_t *payload, uint8_t *payload_out, float* temperature, fl
 	memcpy(lux, &payload_out[16], sizeof(float));
 	*packed_length = payload_out[1];
 }
+
 void copy_paste(uint8_t *data,uint8_t * data_small,uint8_t size_small)
 {
 	memcpy(data, data_small, size_small);
