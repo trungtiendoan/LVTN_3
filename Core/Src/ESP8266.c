@@ -269,6 +269,7 @@ uint8_t ESP8266_ParseSubMessage(const char *raw,
 
 	memcpy(payload, payload_start, len);
 	payload[len] = '\0';
+
 	return 1;
 }
 

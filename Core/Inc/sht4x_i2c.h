@@ -49,9 +49,9 @@ extern "C" {
 
 #define TEMP_CHANGE_LIMIT      2.0f
 
-#define PERIODIC_GETDATA_TIME  120000U
-#define PERIODIC_SEND_TIME     600000U
-#define EVENT_COOLDOWN         240000U
+#define PERIODIC_GETDATA_TIME  12000U
+#define PERIODIC_SEND_TIME     60000U
+#define EVENT_COOLDOWN         24000U
 
 typedef enum {
 	temper_none_event = 10,

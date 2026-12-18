@@ -421,7 +421,8 @@ void Servo_SetAngle(uint8_t angle)
 
 STM32_ReadUID();
 ESP8266_init();
-ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901");
+static uint8_t connected = 0;
+connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901") == 0);
 RTC_Update_From_NTP();
 MQTT_Sub(uid_pack.cmd_topic);
 MQTT_Sub(uid_pack.ack_topic);
@@ -436,6 +437,13 @@ Threshold_SubscribeAll();
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  if(connected == 0)
+	  {
+		  connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901") == 0);
+		  RTC_Update_From_NTP();
+		  MQTT_Sub(uid_pack.cmd_topic);
+		  MQTT_Sub(uid_pack.ack_topic);
+	  }
 
 	  if(sht45_stick.first_read||HAL_GetTick()- sht45_stick.demgiay1 > PERIODIC_GETDATA_TIME)
 	  {
@@ -504,6 +512,11 @@ Threshold_SubscribeAll();
     		char topic[96] = {0};
     		char payload[256] = {0};
 
+    		if(strstr(data,"+MQTTDISCONNECTED") != NULL)
+    		{
+    			connected = 0;
+    		}
+
     		if (ESP8266_ParseSubMessage((const char *)data,
     				topic, sizeof(topic), payload, sizeof(payload)))
     		{
@@ -536,7 +549,7 @@ Threshold_SubscribeAll();
                 if(schedule_manager.schedule_list[i].id == schedule_manager.schdule_due_id)
                 {
                     // Thực hiện điều khiển thiết bị
-					relay_control(RELAY_CHANNEL(schedule_manager.schedule_list[i].device_id), schedule_manager.schedule_list[i].action);
+					relay_control(schedule_manager.schedule_list[i].device_id, schedule_manager.schedule_list[i].action);
 					relay_event_pub();
                     break;
                 }
