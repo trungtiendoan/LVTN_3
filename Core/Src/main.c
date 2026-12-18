@@ -40,6 +40,7 @@
 #include "schedule_storage.h"
 #include "threshold.h"
 #include "ccs811.h"
+#include "ld2410.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -382,12 +383,14 @@ int main(void)
   MX_USART1_UART_Init();
   MX_TIM1_Init();
   MX_USART2_UART_Init();
+  MX_USART6_UART_Init();
   MX_TIM3_Init();
   MX_I2C1_Init();
   MX_ADC1_Init();
   MX_RTC_Init();
   /* USER CODE BEGIN 2 */
 
+LD2410_Init(&huart6);
 sht4x_init(SHT45_I2C_ADDR_44);
 sht4x_soft_reset();
 sensirion_i2c_hal_sleep_usec(10000);
