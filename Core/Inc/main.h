@@ -74,6 +74,8 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN Private defines */
 void relay_control(uint32_t relay_channel, uint8_t state);
+void relay_set_level(uint32_t relay_channel, uint8_t level);
+extern uint8_t connected ;
 
 /* USER CODE END Private defines */
 

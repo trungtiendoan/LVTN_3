@@ -7,6 +7,7 @@
 #include "ESP8266.h"
 #include "usart.h"
 #include "schedule.h"
+#include "main.h"
 ESP_status ESP8266_WaitACK(char* out,
 		uint16_t length, char* ack, uint32_t timeout)
 {
@@ -21,17 +22,19 @@ ESP_status ESP8266_WaitACK(char* out,
 	{
 		_wait_usart(1000);
 		Get_uart_buff(buff, length - strlen(buff));
-
+		out[length] = 0;
 		if(strstr(buff, ack))
 		{
 			return ESP_OK;
 		}
 		else if( strstr(buff, "ERROR"))
 		{
+
 			return ESP_error;
 		}
 
 	}
+	out[0] = 0;
 	return ESP_Not_feedback;
 }
 
@@ -81,9 +84,9 @@ ESP_status ESP_GetIp(char* ip_buffer, uint32_t bufflen)
 	ESP_status res;
 	return res;
 }
-ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, char*password)
+ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t bufflen, char* cliId, char* ssid, char*password)
 {
-	char* Client_id = "ESP01_7401";
+	char* Client_id = "quoc";
 	char* host = "broker.emqx.io";
 	char* port = "1883";
 	ESP_status res;
@@ -111,7 +114,7 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	snprintf(Print_buffer,sizeof(Print_buffer),"Dang ket noi voi WiFi ten la: %s",ssid);
 	_log(Print_buffer);
 	snprintf(CWJAP_buffer,sizeof(CWJAP_buffer),"AT+CWJAP=\"%s\",\"%s\"\r\n", ssid, password);
-	memset(log,0,512);
+
 	res = res = ESP8266_SendCommand("AT+CWSTATE?\r\n", "OK", log, 512, 10000);
 
 	if(strstr(log,"+CWSTATE:2") != NULL)
@@ -125,16 +128,28 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	}
 	else
 	{
-		memset(log,0,512);
 		res = ESP8266_SendCommand(CWJAP_buffer, "OK", log, 512, 10000);
 		_log(log);
 	}
-	memset(Print_buffer,0,sizeof(Print_buffer));
-	snprintf(Print_buffer,sizeof(Print_buffer),"Dang tao client_id la: %s",Client_id);
+
+	res = ESP8266_SendCommand("AT+MQTTCLEAN=0", "OK", log, 512, 15000);
+	if(res == ESP_OK)
+	{
+		_log("clean_ok");
+	}
+	if(res == ESP_error)
+	{
+		_log("clean_error ");
+	}
+
+	snprintf(Print_buffer,sizeof(Print_buffer),"Dang tao client_id la:cli %s", cliId);
 	_log(Print_buffer);
+
 	char MQTT_USER_CFG[256] = {0};
-	snprintf(MQTT_USER_CFG,sizeof(MQTT_USER_CFG),"AT+MQTTUSERCFG=0,1,\"%s\",\"\",\"\",0,0,\"\"\r\n",Client_id);
-	memset(log,0,512);
+	snprintf(MQTT_USER_CFG,sizeof(MQTT_USER_CFG),"AT+MQTTUSERCFG=0,1,\"cli%s\",\"\",\"\",0,0,\"\"\r\n",cliId);
+
+	_log(MQTT_USER_CFG);
+
 	res = ESP8266_SendCommand(MQTT_USER_CFG, "OK", log, 512, 15000);
 	_log(log);
 	if(res == ESP_OK)
@@ -145,11 +160,13 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	{
 		_log("khong tao duoc client esp ");
 	}
+	res = ESP8266_SendCommand(MQTT_USER_CFG, "OK", log, 512, 15000);
+	_log(log);
 	memset(Print_buffer,0,sizeof(Print_buffer));
 	snprintf(Print_buffer,sizeof(Print_buffer),"Dang ket noi toi host la: %s",host);
 	_log(Print_buffer);
 	char MQTT_CONN[256] = {0};
-	snprintf(MQTT_CONN,sizeof(MQTT_CONN),"AT+MQTTCONN=0,\"%s\",%s,1\r\n",host,port);
+	snprintf(MQTT_CONN,sizeof(MQTT_CONN),"AT+MQTTCONN=0,\"%s\",%s,0\r\n",host,port);
 	memset(log,0,512);
 	res = ESP8266_SendCommand("AT+MQTTCONN?\r\n", "OK", log, 512, 15000);
 	_log(log);
@@ -163,6 +180,7 @@ ESP_status ESP8266connect_Wifi(char *ip_buffer, uint32_t  bufflen, char* ssid, c
 	}
 	else
 	{
+		_log("mqtt new cli");
 		memset(log,0,512);
 		res = ESP8266_SendCommand(MQTT_CONN, "OK", log, 512, 15000);
 		_log(log);

@@ -158,7 +158,7 @@ int set_relay_command(const char *payload)
         return -1;
 
     if (_parse_uint8(payload, "channel", &channel) != 0 ||
-        channel < 1 || channel > 4)
+        channel < 1 || channel > 6)
         return -1;
 
     if (_parse_bool(payload, "state", &state) != 0)
@@ -293,19 +293,19 @@ int _set_threshold_command(const char *payload)
 int set_level_command(const char *payload)
 {
     uint8_t channel;
-    uint8_t state;
+    uint8_t level;
 
     if (payload == NULL)
         return -1;
 
     if (_parse_uint8(payload, "channel", &channel) != 0 ||
-        channel < 1 || channel > 4)
+        channel < 1 || channel > 6)
         return -1;
 
-    if (_parse_uint8(payload, "level", &state) != 0)
+    if (_parse_uint8(payload, "level", &level) != 0)
         return -1;
 
-    relay_control(channel, state);
+    relay_set_level(channel, level);
 
     return 0;
 }

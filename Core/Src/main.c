@@ -117,16 +117,38 @@ typedef  union{
 		uint8_t	 channel2_state;
 		uint8_t	 channel3_state;
 		uint8_t	 channel4_state;
+		uint8_t	 channel5_state;
+		uint8_t	 channel6_state;
 		uint8_t	 channel1_automation;
 		uint8_t	 channel2_automation;
 		uint8_t	 channel3_automation;
 		uint8_t	 channel4_automation;
+		uint8_t  channel5_automation;
+		uint8_t  channel6_automation;
+		uint8_t  channel1_level;
+		uint8_t  channel2_level;
+		uint8_t  channel3_level;
+		uint8_t  channel4_level;
+		uint8_t  channel5_level;
+		uint8_t  channel6_level;
 	};
-	uint8_t channel_state[8];
+	struct
+	{
+		uint8_t channel_state[6];
+		uint8_t channel_automation[6];
+		uint8_t channel_level[6];
+	};
 }relay_t;
 
 
-relay_t relay_state = {0};
+relay_t relay_state = {
+		.channel1_level = 100,
+		.channel2_level = 100,
+		.channel3_level = 100,
+		.channel4_level = 100,
+		.channel5_level = 100,
+		.channel6_level = 100
+};
 
 time_stick sht45_stick ={
     .demgiay1 = 0,
@@ -156,7 +178,7 @@ typedef struct{
 packet protocol_sensor = {0};
 uint8_t size = 0;
 uint8_t packet_demo[256];
-
+uint8_t connected = 0;
 light_manager_t light_manager = {0};
 Light_Event_t light_event;
 temperature_manager_t SHT45_previous = {0};
@@ -203,17 +225,70 @@ void message_packet_pub(uint8_t *data, uint32_t length)
 	MQTT_Pub(uid_pack.topic,(char*)payload);
 }
 
+void relay_set_level(uint32_t relay_channel, uint8_t level)
+{
+	relay_state.channel_level[relay_channel - 1] = level;
+	if( relay_channel == 5)
+	{
+
+	    // Chuyển đổi phần trăm sang giá trị CCR
+			uint32_t pulse = ((htim1.Init.Period) * relay_state.channel5_level) / 100;
+
+			__HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+	}
+	else if( relay_channel == 6)
+	{
+		uint32_t pulse = ((htim1.Init.Period) * relay_state.channel6_level) / 100;
+
+		__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pulse);
+	}
+}
+
 void relay_control(uint32_t relay_channel, uint8_t state)
 {
 	relay_state.channel_state[relay_channel - 1] = state;
 
-	if (state)
+	if( 1 < relay_channel && relay_channel < 5)
 	{
-		HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_SET);
+		if (state)
+		{
+			HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_SET);
+		}
+		else
+		{
+			HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_RESET);
+		}
 	}
-	else
+	else if( relay_channel == 5)
 	{
-		HAL_GPIO_WritePin(GPIOB, RELAY_CHANNEL(relay_channel), GPIO_PIN_RESET);
+
+	    // Chuyển đổi phần trăm sang giá trị CCR
+		if(state)
+		{
+			uint32_t pulse = ((htim1.Init.Period) * relay_state.channel5_level) / 100;
+
+			__HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+			HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
+		}
+		else
+		{
+			HAL_TIM_PWM_Stop(&htim1, TIM_CHANNEL_1);
+		}
+	}
+	else if(relay_channel == 6)
+	{
+		if(state)
+		{
+			// Chuyển đổi phần trăm sang giá trị CCR
+			uint32_t pulse = ((htim3.Init.Period + 1) * relay_state.channel6_level) / 100;
+
+			__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pulse);
+			HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
+		}
+		else
+		{
+			HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);
+		}
 	}
 }
 
@@ -236,6 +311,7 @@ void STM32_ReadUID(void)
     sprintf(uid_pack.ack_topic,ACK_TOPIC, uid_pack.uid_str);
     sprintf(uid_pack.cmd_topic, CMD_TOPIC, uid_pack.uid_str);
 }
+
 ESP_status temper_event_pub(float temper_data)
 {
 	temp_manager.even_pending = Temperature_CheckEvent(temper_data);
@@ -276,6 +352,7 @@ ESP_status temper_event_pub(float temper_data)
 		}
 	}
 }
+
 ESP_status light_event_pub(float  lux_data)
 {
     light_event = BH1750_ProcessLightEvent(data1.BH1750_lux);
@@ -346,7 +423,11 @@ void ack_pub(uint32_t cid, const char *status)
              uid_pack.uid_str, (unsigned long)cid, status);
     MQTT_Pub(uid_pack.ack_topic, ack_payload);
 }
+void LED_SetBrightness(uint8_t brightness)
+{
+    // Giới hạn độ sáng từ 0 đến 100
 
+}
 /* USER CODE END 0 */
 
 /**
@@ -383,11 +464,11 @@ int main(void)
   MX_USART1_UART_Init();
   MX_TIM1_Init();
   MX_USART2_UART_Init();
-  MX_USART6_UART_Init();
   MX_TIM3_Init();
   MX_I2C1_Init();
   MX_ADC1_Init();
   MX_RTC_Init();
+  MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
 
 LD2410_Init(&huart6);
@@ -401,7 +482,6 @@ if(CCS811_Init(&hi2c1))
 	_log("init ccs811 fail");
 HAL_TIM_Base_Start(&htim3);
 HAL_TIM_Base_Start(&htim1);
-HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
 
 
 RTC_read_time();
@@ -421,8 +501,7 @@ void Servo_SetAngle(uint8_t angle)
 
 STM32_ReadUID();
 ESP8266_init();
-static uint8_t connected = 0;
-connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901") == 0);
+connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), uid_pack.uid_str, "Quoc", "01676634901") == 0);
 RTC_Update_From_NTP();
 MQTT_Sub(uid_pack.cmd_topic);
 MQTT_Sub(uid_pack.ack_topic);
@@ -437,9 +516,23 @@ Threshold_SubscribeAll();
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+//	    LED_SetBrightness(0);    // Tắt LED
+//	    HAL_Delay(2000);
+
+//	    LED_SetBrightness(10);   // Sáng 25%
+//	    HAL_Delay(2000);
+
+//	    LED_SetBrightness(50);   // Sáng 50%
+//	    HAL_Delay(2000);
+//
+//	    LED_SetBrightness(75);   // Sáng 75%
+//	    HAL_Delay(2000);
+//
+//	    LED_SetBrightness(100);  // Sáng tối đa
+//	    HAL_Delay(2000);
 	  if(connected == 0)
 	  {
-		  connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), "Quoc", "01676634901") == 0);
+		  connected = (ESP8266connect_Wifi(buffer, sizeof(buffer), uid_pack.uid_str, "Quoc", "01676634901") == 0);
 		  RTC_Update_From_NTP();
 		  MQTT_Sub(uid_pack.cmd_topic);
 		  MQTT_Sub(uid_pack.ack_topic);
