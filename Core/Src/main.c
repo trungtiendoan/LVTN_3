@@ -76,6 +76,11 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 #define STM32_UID_BASE 0x1FFF7A10U
+#define RELAY_CHANNEL_COUNT 6U
+#define RELAY_FLASH_ADDR 0x08060000U
+#define RELAY_FLASH_SECTOR FLASH_SECTOR_7
+#define RELAY_FLASH_MAGIC 0x524C5953U
+#define RELAY_FLASH_VERSION 1U
 #define CMD_TOPIC "mydttrung/%s/command"
 #define ACK_TOPIC "mydttrung/%s/ack"
 #define DATA_TOPIC "mydttrung/%s/data"
@@ -149,6 +154,108 @@ relay_t relay_state = {
 		.channel5_level = 100,
 		.channel6_level = 100
 };
+
+typedef struct
+{
+	uint32_t magic;
+	uint32_t version;
+	uint32_t checksum;
+	relay_t state;
+} relay_storage_image_t;
+
+static uint32_t relay_storage_checksum(const uint8_t *data, uint32_t length)
+{
+	uint32_t checksum = 0;
+
+	for (uint32_t i = 0; i < length; i++)
+	{
+		checksum = (checksum << 5) | (checksum >> 27);
+		checksum ^= data[i];
+	}
+
+	return checksum;
+}
+
+static uint8_t relay_storage_save(void)
+{
+	relay_storage_image_t image;
+	uint8_t buffer[sizeof(relay_storage_image_t) + 4];
+	uint32_t total;
+	uint32_t error = 0;
+	FLASH_EraseInitTypeDef erase;
+	HAL_StatusTypeDef status;
+
+	memset(&image, 0xFF, sizeof(image));
+	image.magic = RELAY_FLASH_MAGIC;
+	image.version = RELAY_FLASH_VERSION;
+	memcpy(&image.state, &relay_state, sizeof(relay_state));
+	image.checksum = relay_storage_checksum((const uint8_t *)&image.state,
+			sizeof(image.state));
+
+	memset(buffer, 0xFF, sizeof(buffer));
+	memcpy(buffer, &image, sizeof(image));
+	total = (sizeof(image) + 3U) & ~3U;
+
+	HAL_FLASH_Unlock();
+
+	erase.TypeErase = FLASH_TYPEERASE_SECTORS;
+	erase.Sector = RELAY_FLASH_SECTOR;
+	erase.NbSectors = 1;
+	erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+
+	status = HAL_FLASHEx_Erase(&erase, &error);
+	if (status != HAL_OK)
+	{
+		HAL_FLASH_Lock();
+		return 0;
+	}
+
+	for (uint32_t i = 0; i < total; i += 4)
+	{
+		uint32_t word;
+
+		memcpy(&word, &buffer[i], 4);
+		status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD,
+				RELAY_FLASH_ADDR + i, word);
+		if (status != HAL_OK)
+		{
+			HAL_FLASH_Lock();
+			return 0;
+		}
+	}
+
+	HAL_FLASH_Lock();
+	return 1;
+}
+
+static uint8_t relay_storage_load(void)
+{
+	relay_storage_image_t image;
+
+	memcpy(&image, (const void *)RELAY_FLASH_ADDR, sizeof(image));
+
+	if (image.magic != RELAY_FLASH_MAGIC ||
+			image.version != RELAY_FLASH_VERSION)
+		return 0;
+
+	if (image.checksum != relay_storage_checksum((const uint8_t *)&image.state,
+			sizeof(image.state)))
+		return 0;
+
+	memcpy(&relay_state, &image.state, sizeof(relay_state));
+	return 1;
+}
+
+static void relay_restore_state(void)
+{
+	relay_storage_load();
+
+	for (uint32_t channel = 1; channel <= RELAY_CHANNEL_COUNT; channel++)
+		relay_set_level(channel, relay_state.channel_level[channel - 1]);
+
+	for (uint32_t channel = 1; channel <= RELAY_CHANNEL_COUNT; channel++)
+		relay_control(channel, relay_state.channel_state[channel - 1]);
+}
 
 time_stick sht45_stick ={
     .demgiay1 = 0,
@@ -227,28 +334,44 @@ void message_packet_pub(uint8_t *data, uint32_t length)
 
 void relay_set_level(uint32_t relay_channel, uint8_t level)
 {
+	uint8_t changed;
+
+	if (relay_channel < 1 || relay_channel > RELAY_CHANNEL_COUNT)
+		return;
+
+	changed = relay_state.channel_level[relay_channel - 1] != level;
 	relay_state.channel_level[relay_channel - 1] = level;
+
 	if( relay_channel == 5)
 	{
-
 	    // Chuyển đổi phần trăm sang giá trị CCR
-			uint32_t pulse = ((htim1.Init.Period) * relay_state.channel5_level) / 100;
+		uint32_t pulse = ((htim1.Init.Period) * relay_state.channel5_level) / 100;
 
-			__HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
+		__HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse);
 	}
 	else if( relay_channel == 6)
 	{
-		uint32_t pulse = ((htim1.Init.Period) * relay_state.channel6_level) / 100;
+		uint32_t pulse = ((htim3.Init.Period) * relay_state.channel6_level) / 100;
 
 		__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, pulse);
 	}
+
+	if (changed)
+		relay_storage_save();
 }
 
 void relay_control(uint32_t relay_channel, uint8_t state)
 {
+	uint8_t changed;
+
+	if (relay_channel < 1 || relay_channel > RELAY_CHANNEL_COUNT)
+		return;
+
+	state = state ? 1U : 0U;
+	changed = relay_state.channel_state[relay_channel - 1] != state;
 	relay_state.channel_state[relay_channel - 1] = state;
 
-	if( 1 < relay_channel && relay_channel < 5)
+	if( 1 <= relay_channel && relay_channel < 5)
 	{
 		if (state)
 		{
@@ -290,6 +413,9 @@ void relay_control(uint32_t relay_channel, uint8_t state)
 			HAL_TIM_PWM_Stop(&htim3, TIM_CHANNEL_1);
 		}
 	}
+
+	if (changed)
+		relay_storage_save();
 }
 
 uint8_t relay_get_state(uint32_t relay_channel)
@@ -395,12 +521,12 @@ ESP_status light_event_pub(float  lux_data)
 void relay_event_data(uint8_t *data)
 {
 	uint8_t* ptr = data;
-	for(uint8_t channel = 1; channel <= 4; channel++)
+	for(uint8_t channel = 1; channel <= RELAY_CHANNEL_COUNT; channel++)
 	{
 		uint8_t state = relay_state.channel_state[channel - 1];
 		sprintf((char*)ptr, RELAY_MESSAGE(channel, state));
 		ptr += strlen((char*)ptr);
-		if(channel < 4)
+		if(channel < RELAY_CHANNEL_COUNT)
 		{
 			sprintf((char*)ptr, ", ");
 			ptr += strlen((char*)ptr);
@@ -482,6 +608,7 @@ if(CCS811_Init(&hi2c1))
 	_log("init ccs811 fail");
 HAL_TIM_Base_Start(&htim3);
 HAL_TIM_Base_Start(&htim1);
+relay_restore_state();
 
 
 RTC_read_time();
@@ -509,6 +636,8 @@ Schedule_Init(&schedule_ss);
 Threshold_Init();
 Schedule_SetNextAlarm();
 Threshold_SubscribeAll();
+if (connected)
+	relay_event_pub();
 
   /* USER CODE END 2 */
 
@@ -536,6 +665,8 @@ Threshold_SubscribeAll();
 		  RTC_Update_From_NTP();
 		  MQTT_Sub(uid_pack.cmd_topic);
 		  MQTT_Sub(uid_pack.ack_topic);
+		  if (connected)
+			  relay_event_pub();
 	  }
 
 	  if(sht45_stick.first_read||HAL_GetTick()- sht45_stick.demgiay1 > PERIODIC_GETDATA_TIME)
